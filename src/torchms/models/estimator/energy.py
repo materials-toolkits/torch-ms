@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -15,19 +14,17 @@ from torchms.data.hdf5 import HDF5Dataset
 from torchms.data.hull import Hull, energy_above_reference, load_hull
 from torchms.graph.transforms import attached_graph
 from torchms.models.estimator.calibration import load_correction
-
-if TYPE_CHECKING:
-    from torchms.models.orb import OrbV3
-
-DEFAULT_MODEL = "orb-v3-conservative-inf-mpa"
+from torchms.models.estimator.pretrained import PretrainedModel
 
 # Estimator of the energies of LeMat-Bulk, see EnergyEstimator.from_lematerial.
 # Files of the Hugging Face dataset repository materials-toolkits/lematerial,
 # https://huggingface.co/datasets/materials-toolkits/lematerial
 LEMATERIAL_REPOSITORY = "materials-toolkits/lematerial"
-# correction fitted on the structures of LeMat-Bulk (compatible_pbe) from the
-# Materials Project and Alexandria, for orb-v3-conservative-inf-mpa
-LEMATERIAL_CORRECTION = "energy_correction_orb.hdf5"
+# correction of each pretrained weights, fitted on the structures of LeMat-Bulk
+# (compatible_pbe) from the Materials Project and Alexandria
+LEMATERIAL_CORRECTIONS = {
+    "orb-v3-conservative-inf-mpa": "energy_correction_orb.hdf5",
+}
 # convex hull of the structures of LeMat-Bulk (compatible_pbe) from the
 # Materials Project and Alexandria; the structures from OQMD are left out
 LEMATERIAL_HULL = "hull.hdf5"
@@ -109,9 +106,21 @@ def _batch(
     return dataset[indices]
 
 
+def _described_weights(model: PretrainedModel) -> str:
+    """Weights of a model, as named in an error."""
+    if model.weights is None:
+        return "a model without pretrained weights"
+    return f'"{model.weights}"'
+
+
 class EnergyEstimator:
     """Total energy and energy above the hull of crystal structures, from a
     pretrained model.
+
+    The estimator does not load its model: it is given one, loaded with the
+    from_pretrained of its class. Any model whose forward gives the total
+    energy of each structure in eV can be used (OrbV3, MACE, NequIP...), not
+    ALIGNN, which gives a formation energy.
 
     The energy is predicted by the model for the structure as given (it is not
     relaxed), then corrected by an energy per atom of each element fitted on a
@@ -119,15 +128,16 @@ class EnergyEstimator:
     the energies of this dataset. With a convex hull of the same dataset (see
     torchms.data.hull), it gives the energy above this hull.
 
-    from_lematerial loads the estimator of the energies of LeMat-Bulk: its
-    correction and its hull are the ones of the structures of LeMat-Bulk from
+    from_lematerial loads the estimator of the energies of LeMat-Bulk, for
+    orb-v3-conservative-inf-mpa: its correction and its hull are the ones of the structures of LeMat-Bulk from
     the Materials Project and Alexandria. They do not use the structures from
     OQMD, whose energies are shifted for some elements: for them the estimated
     energy is on the scale of the two other sources, not the energy stored in
     LeMat-Bulk.
 
     Args:
-        model: Pretrained model.
+        model: Pretrained model of the total energy, on the device the
+            estimator runs on.
         correction: Correction in eV/atom indexed by atomic number, shape
             (128,), or None for the energy of the model.
         hull: Convex hull the estimated energies are compared to, or None.
@@ -145,7 +155,8 @@ class EnergyEstimator:
     Energy above the convex hull of LeMat-Bulk:
 
     ```python
-    estimator = EnergyEstimator.from_lematerial(device="cuda")
+    model = OrbV3.from_pretrained("orb-v3-conservative-inf-mpa", device="cuda")
+    estimator = EnergyEstimator.from_lematerial(model)
     print(estimator.hull_source)
 
     # batch of structures on the device of the model
@@ -158,7 +169,7 @@ class EnergyEstimator:
 
     def __init__(
         self,
-        model: OrbV3,
+        model: PretrainedModel,
         correction: Float[np.ndarray, "128"] | None = None,
         hull: Hull | None = None,
         hull_source: str | None = None,
@@ -176,25 +187,23 @@ class EnergyEstimator:
             )
 
     @classmethod
-    def from_pretrained(
+    def from_files(
         cls,
-        name: str | None = None,
+        model: PretrainedModel,
         correction_file: str | os.PathLike | None = None,
         hull_file: str | os.PathLike | None = None,
-        device: torch.device | str | None = None,
     ) -> EnergyEstimator:
-        """Load a pretrained model and, optionally, a correction and a hull.
+        """Estimator of a model, with a correction and a hull read from files.
 
         Args:
-            name: Name of the pretrained model. By default the model the
-                correction was fitted for, or orb-v3-conservative-inf-mpa.
+            model: Pretrained model of the total energy, see EnergyEstimator.
             correction_file: Correction saved by
                 torchms.models.estimator.calibration.save_correction.
             hull_file: Hull saved by torchms.data.hull.save_hull.
-            device: Device of the model.
 
         Raises:
-            ValueError: If the correction was fitted for another model.
+            ValueError: If the correction was fitted for other weights than the
+                ones of the model, the name stored in its attribute "model".
         """
         correction = None
 
@@ -202,41 +211,34 @@ class EnergyEstimator:
             correction, _, attributes = load_correction(correction_file)
             fitted_for = attributes.get("model")
 
-            if name is None and fitted_for is not None:
-                name = str(fitted_for)
-            if fitted_for is not None and fitted_for != name:
+            if fitted_for is not None and fitted_for != model.weights:
                 raise ValueError(
-                    f'the correction was fitted for "{fitted_for}", not for "{name}"'
+                    f'the correction was fitted for "{fitted_for}", '
+                    f"not for {_described_weights(model)}"
                 )
 
         hull = None if hull_file is None else load_hull(hull_file)
         hull_source = None if hull_file is None else f"file {os.fspath(hull_file)}"
-        # the models import this package to load their weights: the model of
-        # the estimator is imported when it is needed
-        from torchms.models.orb import (  # pylint: disable=import-outside-toplevel
-            OrbV3,
-        )
-
-        model = OrbV3.from_pretrained(name or DEFAULT_MODEL, device=device)
 
         return cls(model, correction, hull, hull_source)
 
     @classmethod
     def from_lematerial(
         cls,
-        device: torch.device | str | None = None,
+        model: PretrainedModel,
         hull: bool = True,
         revision: str | None = None,
     ) -> EnergyEstimator:
-        """Load the estimator of the energies of LeMat-Bulk (PBE).
+        """Load the estimator of the energies of LeMat-Bulk (PBE) for a model.
 
-        The model is orb-v3-conservative-inf-mpa. The correction and the hull
-        are downloaded from the Hugging Face dataset repository
+        A correction is fitted for some pretrained weights only, listed in
+        LEMATERIAL_CORRECTIONS: orb-v3-conservative-inf-mpa. The correction and
+        the hull are downloaded from the Hugging Face dataset repository
         materials-toolkits/lematerial:
 
-        * "energy_correction_orb.hdf5": correction of the energies of the
-          model, fitted on structures of LeMat-Bulk (compatible_pbe) from the
-          Materials Project and Alexandria.
+        * "energy_correction_orb.hdf5": correction of the energies of
+          orb-v3-conservative-inf-mpa, fitted on structures of LeMat-Bulk
+          (compatible_pbe) from the Materials Project and Alexandria.
         * "hull.hdf5": convex hull of the structures of LeMat-Bulk
           (compatible_pbe) from the Materials Project and Alexandria, built
           from their DFT total energies by scripts/build_lematerial.py --hull.
@@ -248,11 +250,22 @@ class EnergyEstimator:
         Requires huggingface_hub (pip install torchms[hub]).
 
         Args:
-            device: Device of the model.
+            model: Pretrained model, loaded with weights which have a
+                correction: `OrbV3.from_pretrained("orb-v3-conservative-inf-mpa")`.
             hull: If False the hull is not loaded: the estimator only gives
                 total energies.
             revision: Revision of the repository, the last one by default.
+
+        Raises:
+            ValueError: If the weights of the model have no correction.
         """
+        correction_file = LEMATERIAL_CORRECTIONS.get(model.weights or "")
+        if correction_file is None:
+            raise ValueError(
+                f"no correction of LeMat-Bulk for {_described_weights(model)}, "
+                "there is one for: " + ", ".join(LEMATERIAL_CORRECTIONS)
+            )
+
         from huggingface_hub import (  # pylint: disable=import-outside-toplevel
             hf_hub_download,
         )
@@ -266,10 +279,10 @@ class EnergyEstimator:
                 LEMATERIAL_REPOSITORY, filename, repo_type="dataset", revision=revision
             )
 
-        estimator = cls.from_pretrained(
-            correction_file=fetch(LEMATERIAL_CORRECTION),
+        estimator = cls.from_files(
+            model,
+            correction_file=fetch(correction_file),
             hull_file=fetch(LEMATERIAL_HULL) if hull else None,
-            device=device,
         )
 
         if hull:
@@ -284,9 +297,9 @@ class EnergyEstimator:
     def __repr__(self) -> str:
         correction = "none" if self.correction is None else "per element"
         hull = "none" if self.hull is None else self.hull_source or "unknown source"
+        model = self.model.weights or type(self.model).__name__
         return (
-            f"EnergyEstimator(model={type(self.model).__name__}, "
-            f"correction={correction}, hull={hull})"
+            f"EnergyEstimator(model={model}, " f"correction={correction}, hull={hull})"
         )
 
     @torch.no_grad()
@@ -355,7 +368,7 @@ class EnergyEstimator:
     def _reference_hull(self) -> Hull:
         if self.hull is None:
             raise ValueError(
-                "the estimator has no hull: load one with from_lematerial or from_pretrained"
+                "the estimator has no hull: load one with from_lematerial or from_files"
             )
         return self.hull
 

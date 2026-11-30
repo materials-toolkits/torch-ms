@@ -168,10 +168,12 @@ computed without DFT:
 
 ```python
 from torchms.data import HDF5Dataset
+from torchms.models import OrbV3
 from torchms.models.estimator import EnergyEstimator
 
-# model, correction and convex hull of LeMat-Bulk, needs the "hub" extra
-estimator = EnergyEstimator.from_lematerial(device="cuda")
+model = OrbV3.from_pretrained("orb-v3-conservative-inf-mpa", device="cuda")
+# correction and convex hull of LeMat-Bulk for this model, needs the "hub" extra
+estimator = EnergyEstimator.from_lematerial(model)
 print(estimator.hull_source)
 
 # dataset: total energy in eV and energy above the hull in eV/atom
@@ -181,11 +183,15 @@ energy, above = estimator.predict_energy_above_hull(HDF5Dataset("structures.hdf5
 above = estimator.energy_above_hull(structures)
 ```
 
-`from_lematerial` downloads `energy_correction_orb.hdf5` and `hull.hdf5` from the
+The estimator does not load its model: it is given one. `from_lematerial` checks that a
+correction of LeMat-Bulk was fitted for its weights, then downloads
+`energy_correction_orb.hdf5` and `hull.hdf5` from the
 [LeMaterial dataset](https://huggingface.co/datasets/materials-toolkits/lematerial). The hull
 is the convex hull of the structures of LeMat-Bulk (`compatible_pbe`) from the Materials
 Project and Alexandria, without its structures from OQMD (see above); `estimator.hull_source`
-says so. `EnergyEstimator.from_pretrained(hull_file=...)` takes another hull.
+says so. `EnergyEstimator.from_files(model, correction_file=..., hull_file=...)` takes
+another correction and another hull; any model of the total energy (MACE, NequIP...) can be
+given, without a correction.
 
 The energy above the hull is negative for a structure estimated more stable than the hull,
 and NaN for a structure with an element absent from the hull. `estimator(structures)` and

@@ -28,6 +28,7 @@ import pyarrow.parquet as pq
 from lematerial_to_cif import REPO, REVISION, parquet_files
 from torchms.data.hdf5 import HDF5Dataset
 from torchms.data.hull import energy_above_reference, load_hull
+from torchms.models import OrbV3
 from torchms.models.estimator import EnergyEstimator
 from torchms.models.estimator.calibration import (
     apply_element_correction,
@@ -164,7 +165,7 @@ def main() -> None:
     indices = np.unique(np.concatenate(list(splits.values())))
 
     dataset = HDF5Dataset(hdf5_file)
-    estimator = EnergyEstimator.from_pretrained(args.model, device=args.device)
+    estimator = EnergyEstimator(OrbV3.from_pretrained(args.model, device=args.device))
     predicted_all = predict(
         estimator, dataset, indices, output / f"predictions_{short}.npz"
     )

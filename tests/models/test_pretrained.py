@@ -111,10 +111,14 @@ def test_from_pretrained(tmp_path):
 
     assert isinstance(model, Small)
     assert model.loaded == ("small", None)
+    assert model.weights == "small"
+    assert Small().weights is None
     assert not model.training
     assert not any(parameter.requires_grad for parameter in model.parameters())
 
-    assert Small.from_pretrained("other", cache=tmp_path).loaded == ("other", tmp_path)
+    other = Small.from_pretrained("other", cache=tmp_path)
+    assert other.loaded == ("other", tmp_path)
+    assert other.weights == "other"
 
     with pytest.raises(NotImplementedError):
         PretrainedModel(SMALL).load_checkpoint("small")

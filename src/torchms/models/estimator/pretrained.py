@@ -167,6 +167,8 @@ class PretrainedModel(nn.Module, Generic[ConfigT]):
         GRAPH_FIELDS: Fields of Structures the model reads, set by transform:
             "graph", and "line_graph", "triplets", "quadruplets" or "bonds".
         config: Configuration the model was built from.
+        weights: Name of the pretrained weights loaded by from_pretrained,
+            None for a model whose parameters are not pretrained.
     """
 
     CONFIG: type[ConfigT]
@@ -175,6 +177,7 @@ class PretrainedModel(nn.Module, Generic[ConfigT]):
     def __init__(self, config: ConfigT | None = None):
         super().__init__()
         self.config: ConfigT = self.CONFIG.load() if config is None else config
+        self.weights: str | None = None
 
     def default_weights(self) -> str:
         """Name of the weights loaded by from_pretrained, from the configuration."""
@@ -253,7 +256,8 @@ class PretrainedModel(nn.Module, Generic[ConfigT]):
             InvalidWeights: If the weights are not the ones of the model.
         """
         model = cls.for_weights(name)
-        model.load_checkpoint(name or model.default_weights(), cache)
+        model.weights = name or model.default_weights()
+        model.load_checkpoint(model.weights, cache)
 
         return model.to(device).eval().requires_grad_(False)
 
