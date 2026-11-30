@@ -23,6 +23,7 @@ from torchms.models.layers.basis import (
     DEGREES,
     BesselBasis,
     SphericalBesselBasis,
+    clebsch_gordan,
     legendre,
     periodic_fourier,
     polynomial_cutoff,
@@ -32,6 +33,7 @@ from torchms.models.layers.basis import (
     spherical_bessel,
     spherical_bessel_roots,
     spherical_harmonics,
+    real_spherical_harmonics,
 )
 from torchms.models.m3gnet import Config as M3GNetConfig
 
@@ -102,6 +104,96 @@ def test_spherical_harmonics_rotation():
             atol=1e-10,
         )
         start += 2 * degree + 1
+
+
+# real harmonics of any degree and Clebsch-Gordan coefficients, of GRACE
+# (compared with GRACE in test_grace.py)
+
+
+def sphere_quadrature(max_degree: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """Directions and weights integrating exactly the polynomials of a degree."""
+    n = max_degree // 2 + 1
+    cosine, weight = np.polynomial.legendre.leggauss(n)
+    phi = 2.0 * math.pi * np.arange(max_degree + 1) / (max_degree + 1)
+    sine = np.sqrt(1.0 - cosine**2)
+    directions = np.stack(
+        [
+            sine[:, None] * np.cos(phi)[None, :],
+            sine[:, None] * np.sin(phi)[None, :],
+            np.broadcast_to(cosine[:, None], (n, len(phi))),
+        ],
+        axis=-1,
+    ).reshape(-1, 3)
+    weights = np.repeat(weight / (2.0 * len(phi)), len(phi))
+
+    return torch.from_numpy(directions), torch.from_numpy(weights)
+
+
+def test_real_spherical_harmonics_are_the_ones_of_e3nn():
+    vectors = torch.randn(50, 3, generator=generator(), dtype=torch.float64)
+
+    assert torch.allclose(
+        real_spherical_harmonics(vectors[:, [2, 0, 1]], 3),
+        spherical_harmonics(vectors),
+        atol=1e-12,
+    )
+
+
+def test_real_spherical_harmonics_are_orthonormal():
+    # the mean over the sphere of the product of two harmonics is 1 for the
+    # same harmonic, 0 for two different ones, up to l = 6
+    directions, weights = sphere_quadrature(12)
+    harmonics = real_spherical_harmonics(directions, 6)
+
+    gram = harmonics.T @ (weights[:, None] * harmonics)
+
+    assert harmonics.shape == (len(directions), 49)
+    assert torch.allclose(gram, torch.eye(49, dtype=torch.float64), atol=1e-12)
+
+
+def test_real_spherical_harmonics_convention():
+    vectors = torch.randn(30, 3, generator=generator(1), dtype=torch.float64)
+    x, y, z = torch.nn.functional.normalize(vectors, dim=1).unbind(dim=1)
+    harmonics = real_spherical_harmonics(vectors, 4)
+
+    # l = 1 is (y, z, x), l = 2 has xy for m = -2 and x^2 - y^2 for m = 2,
+    # without the phase of Condon and Shortley
+    assert torch.allclose(harmonics[:, 1:4], math.sqrt(3.0) * torch.stack([y, z, x], 1))
+    assert torch.allclose(harmonics[:, 4], math.sqrt(15.0) * x * y)
+    assert torch.allclose(harmonics[:, 8], math.sqrt(15.0) / 2 * (x**2 - y**2))
+    # parity of the degree
+    opposite = real_spherical_harmonics(-vectors, 4)
+    signs = torch.tensor([(-1.0) ** l for l in range(5) for _ in range(2 * l + 1)])
+    assert torch.allclose(opposite, harmonics * signs.double())
+
+
+def test_clebsch_gordan_matches_sympy():
+    from sympy.physics.quantum.cg import CG  # pylint: disable=import-outside-toplevel
+
+    for l1, l2 in [(0, 2), (1, 1), (2, 1), (2, 2), (3, 2)]:
+        for l3 in range(abs(l1 - l2), l1 + l2 + 1):
+            coefficients = clebsch_gordan(l1, l2, l3)
+            expected = np.zeros_like(coefficients)
+            for m1 in range(-l1, l1 + 1):
+                for m2 in range(-l2, l2 + 1):
+                    if abs(m1 + m2) <= l3:
+                        value = float(CG(l1, m1, l2, m2, l3, m1 + m2).doit())
+                        expected[m1 + m2 + l3, m1 + l1, m2 + l2] = value
+            np.testing.assert_allclose(coefficients, expected, atol=1e-14)
+
+    # degrees which do not form a triangle
+    assert not clebsch_gordan(1, 1, 3).any()
+
+
+def test_clebsch_gordan_is_unitary():
+    for l1, l2 in [(1, 1), (2, 3), (4, 4)]:
+        rows = np.concatenate(
+            [
+                clebsch_gordan(l1, l2, l3).reshape(2 * l3 + 1, -1)
+                for l3 in range(abs(l1 - l2), l1 + l2 + 1)
+            ]
+        )
+        np.testing.assert_allclose(rows @ rows.T, np.eye(len(rows)), atol=1e-13)
 
 
 def test_bessel_basis():

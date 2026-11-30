@@ -23,9 +23,12 @@ compared once with the original code, on the same 40 structures (253 for orb-v3)
 | [CHGNet](chgnet.md) | `CHGNet` | total energy | chgnet 0.4.2, modified BSD | official | 4.1e-6 eV/atom |
 | [MatterSim](mattersim.md) | `MatterSim` | total energy | mattersim 1.2.5, MIT | official, 1M and 5M | 1.9e-6 eV/atom |
 | [ALIGNN](alignn.md) | `ALIGNN` | formation energy | alignn 2026.8.11, NIST | official | 4.8e-7 eV/atom with the same 12 neighbours |
+| [GRACE](grace.md) | `GRACE` | total energy | tensorpotential 0.6.2.2, **Academic Software Licence** | official, GRACE-2L-OAM-L | 2.2e-10 eV/atom, double precision |
 
 Forces, stress, magnetic moments and training are not included. orb-v3 is the model of the
-[energy estimator](../guide/energy.md); the other ones are not used by it.
+[energy estimator](../guide/energy.md); the other ones are not used by it. GRACE is under a
+licence which allows academic, non-commercial use only, and its directory is distributed
+under that licence: see its page.
 
 ## Generative models
 
@@ -80,6 +83,7 @@ nearest neighbours, which is not defined when several neighbours are at the same
 | MatterSim | `AddRadiusGraph(5.0)`, `AddTriplets(radius=4.0)` |
 | CHGNet | `AddRadiusGraph(6.0)`, `AddTriplets(radius=3.0, strict=True)`, `AddBonds()` |
 | ALIGNN | `AddRadiusGraph(5.0)`, `KeepNearestNeighbors(12)`, `AddLineGraph(radius=3.5, backtrack=True)` |
+| GRACE | `AddRadiusGraph(6.0)` |
 | ADiT | none: its transformers read every atom of a structure |
 | CDVAE, encoder | a graph of bonds given with the structures, then `AddLineGraph(backtrack=True, same_atom=False)` |
 | CDVAE, decoder | `AddRadiusGraph(7.0)`, `KeepNearImages(1)`, `KeepNearestNeighbors(20)`, `MirrorEdges()`, `AddTriplets()`, `AddBonds()` |
@@ -117,7 +121,7 @@ from.
 
 | Layer | Content | Used by |
 |---|---|---|
-| [Bases](bases.md) | radial bases, bases of angles, of fractional coordinates and of a time, spherical harmonics, smooth cutoffs | every model |
+| [Bases](bases.md) | radial bases, bases of angles, of fractional coordinates and of a time, spherical harmonics, Clebsch-Gordan coefficients, smooth cutoffs | every model |
 | [CSPNet](cspnet.md) ([arXiv:2309.04475](https://arxiv.org/abs/2309.04475)) | network on every pair of atoms of a structure and their fractional coordinates, one vector per atom and one matrix per structure | DiffCSP and DiffCSP++, CrystalFlow and FlowMM (their layers) |
 | Schedules (`torchms.models.layers.schedules`) | the normal noise of a lattice with a cosine schedule, the noise of fractional coordinates wrapped around the cell, and the steps of a predictor-corrector | DiffCSP, DiffCSP++ |
 | [DimeNet++](dimenet.md) ([arXiv:2011.14115](https://arxiv.org/abs/2011.14115)) | network on the bonds of a graph and their angles, one vector per structure | CDVAE (encoder) |

@@ -1,7 +1,8 @@
 """Models of crystal structures and of molecules.
 
 Supervised models predict a property of a structure: OrbV3, MACE, M3GNet,
-MatterSim and CHGNet its total energy, ALIGNN its formation energy.
+MatterSim, CHGNet and GRACE its total energy, ALIGNN its formation energy.
+GRACE is for academic, non-commercial use only.
 
 Generative models generate structures: ADiT crystals and molecules, CDVAE,
 DiffCSPGeneration, FlowMM and MatterGen crystals, MatterGenChemicalSystem for
@@ -33,6 +34,7 @@ from torchms.models.crystalflow import CrystalFlow, CrystalFlowGeneration
 from torchms.models.diffcsp import DiffCSP, DiffCSPGeneration
 from torchms.models.diffcsp_pp import DiffCSPPlusPlus, DiffCSPPlusPlusGeneration
 from torchms.models.flowmm import FlowMM
+from torchms.models.grace import GRACE
 from torchms.models.m3gnet import M3GNet
 from torchms.models.mace import MACE
 from torchms.models.mattergen import (
@@ -60,6 +62,7 @@ __all__ = [
     "DiffCSPPlusPlus",
     "DiffCSPPlusPlusGeneration",
     "FlowMM",
+    "GRACE",
     "M3GNet",
     "MACE",
     "MatterGen",

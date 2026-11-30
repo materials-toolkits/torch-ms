@@ -1,0 +1,500 @@
+# GRACE-2L-OAM-L of tensorpotential: weights, graph and hyperparameters, read
+# by model.py. Upstream calls it GRACE-2L-OMAT-large-ft-AM: two layers,
+# trained on OMat24 and fine-tuned on sAlex and MPtrj.
+#
+# Academic Software Licence: for academic, non-commercial use only (see
+# LICENSE in this directory).
+
+default_weights: grace-2l-oam-l
+
+# checkpoint of TensorFlow published by ICAMS (a .tar.gz), read by model.py
+# without TensorFlow; revision of the repository of Hugging Face pinned
+checkpoints:
+  grace-2l-oam-l:
+    - url: https://huggingface.co/AMS-ICAMS-RUB/grace-foundation-models/resolve/9b5fcdf4c84c3e9aae637697aea52c35a4654041/checkpoints/GRACE-2L-OMAT-large-ft-AM-checkpoint.tar.gz
+      sha256: 036b44a92aca8553b33c031b66de24df4aabc31d9af71752a3fe239538f341b2
+
+# variables of the checkpoint which are not parameters of the rewrite: they
+# are checked against this file before being left out
+unused_parameters:
+  - Z.element_map_symbols
+  - Z.element_map_index
+  - RadialBasis.basis_function.rc
+
+# atoms closer than the radius are connected, periodic images of an atom
+# included
+graph:
+  radius: &radius 6.0             # Å
+
+model:
+  # elements of the model, in the order of its embeddings
+  elements: [Ac, Ag, Al, Ar, As, Au, B, Ba, Be, Bi, Br, C, Ca, Cd, Ce, Cl, Co,
+    Cr, Cs, Cu, Dy, Er, Eu, F, Fe, Ga, Gd, Ge, H, He, Hf, Hg, Ho, I, In, Ir, K,
+    Kr, La, Li, Lu, Mg, Mn, Mo, N, Na, Nb, Nd, Ne, Ni, Np, O, Os, P, Pa, Pb, Pd,
+    Pm, Pr, Pt, Pu, Rb, Re, Rh, Ru, S, Sb, Sc, Se, Si, Sm, Sn, Sr, Ta, Tb, Tc,
+    Te, Th, Ti, Tl, Tm, U, V, W, Xe, Y, Yb, Zn, Zr]
+  embedding_size: &embedding_size 128   # chemical embedding of an element
+  radial_basis: &radial_basis 10        # Chebyshev polynomials of the distance
+  cutoff_power: &cutoff_power 16        # power of the smooth cutoff
+  radial_hidden: &radial_hidden [64, 64]  # hidden layers of the radial functions
+  max_degree: &max_degree 4             # largest l of the spherical harmonics
+  # mean number of neighbours in the training set, divides the sums over the
+  # neighbours
+  avg_num_neighbors: &avg_num_neighbors 39.773345702648434
+  length_epsilon: 1.0e-10   # added to the square of a length before its root
+  norm_epsilon: 1.0e-10     # added to the mean square of the RMS norms
+  readout_hidden: &readout_hidden 64    # hidden layer of the read-out
+  # factor of the Clebsch-Gordan coefficients of (l1, l2) coupled to L in a
+  # product, [l1, l2, L, factor] with l1 >= l2, 1 for the others: the table
+  # CG_normalization_dict of tensorpotential/functions/couplings.py
+  normalization:
+    - [0, 0, 0, 1.0000000000000002]
+    - [1, 1, 0, 0.5773502691896258]
+    - [2, 2, 0, 0.4472135954999579]
+    - [3, 3, 0, 0.3779644730092272]
+    - [4, 4, 0, 0.3333333333333333]
+    - [1, 0, 1, 1.0000000000000004]
+    - [2, 1, 1, 0.7071067811865476]
+    - [3, 2, 1, 0.5773502691896258]
+    - [4, 3, 1, 0.5]
+    - [1, 1, 2, 0.9128709291752769]
+    - [2, 0, 2, 1.0000000000000002]
+    - [2, 2, 2, 0.8366600265340756]
+    - [3, 1, 2, 0.74535599249993]
+    - [3, 3, 2, 0.7319250547113999]
+    - [4, 2, 2, 0.6236095644623236]
+    - [4, 4, 2, 0.6540472290116194]
+    - [2, 1, 3, 0.881917103688197]
+    - [3, 0, 3, 1.0000000000000004]
+    - [3, 2, 3, 0.8660254037844387]
+    - [4, 1, 3, 0.7637626158259734]
+    - [4, 3, 3, 0.7817359599705715]
+    - [2, 2, 4, 0.8366600265340756]
+    - [3, 1, 4, 0.8660254037844387]
+    - [3, 3, 4, 0.8864052604279183]
+    - [4, 0, 4, 1.0000000000000004]
+    - [4, 2, 4, 0.8774964387392121]
+    - [4, 4, 4, 0.8285873081924849]
+
+  # first layer: the atomic cluster expansion of each atom, products of up to
+  # four sums over its neighbours (A, AA, AAA, AAAA)
+  first:
+    channels: &first_channels 42     # radial functions R, and of A1, AA1, AA2
+    # products: largest l of the factors, largest l of the result, (l, parity)
+    # of the result which are kept, and [coupling history, l] left out
+    aa:
+      max_degree: *max_degree
+      output_degree: 4
+      parities: &natural_parities [[0, 1], [1, -1], [2, 1], [3, -1], [4, 1], [5, -1], [6, 1]]
+      dropped: []
+    aaa:
+      max_degree: *max_degree
+      output_degree: 3
+      parities: *natural_parities
+      # entries of EXCLUSION_HIST_LIST of tensorpotential which apply here:
+      # couplings linearly dependent on the others
+      dropped: [["((1,0)1,0)", 1], ["((1,0)1,1)", 0], ["((1,0)1,1)", 2],
+        ["((1,0)1,2)", 1], ["((1,0)1,2)", 3], ["((1,0)1,3)", 2], ["((1,0)1,4)", 3],
+        ["((1,1)2,1)", 1], ["((1,1)2,2)", 0], ["((1,1)2,3)", 1], ["((1,1)2,4)", 2],
+        ["((2,0)2,0)", 2], ["((2,0)2,1)", 1], ["((2,0)2,1)", 3], ["((2,0)2,2)", 0],
+        ["((2,0)2,2)", 2], ["((2,0)2,3)", 1], ["((2,0)2,3)", 3], ["((2,0)2,4)", 2],
+        ["((2,1)3,3)", 0], ["((2,1)3,4)", 1], ["((2,2)2,2)", 2], ["((2,2)4,2)", 2],
+        ["((2,2)4,4)", 0], ["((3,0)3,0)", 3], ["((3,0)3,1)", 2], ["((3,0)3,2)", 1],
+        ["((3,0)3,2)", 3], ["((3,0)3,3)", 0], ["((3,0)3,3)", 2], ["((3,0)3,4)", 1],
+        ["((3,0)3,4)", 3], ["((3,1)2,2)", 0], ["((3,1)4,4)", 0], ["((3,2)3,3)", 0],
+        ["((3,3)4,3)", 1], ["((3,3)4,4)", 0], ["((4,0)4,1)", 3], ["((4,0)4,2)", 2],
+        ["((4,0)4,3)", 1], ["((4,0)4,3)", 3], ["((4,0)4,4)", 0], ["((4,0)4,4)", 2],
+        ["((4,1)3,2)", 1], ["((4,1)3,3)", 0], ["((4,2)4,4)", 0], ["((4,4)4,4)", 2]]
+    aaaa:
+      max_degree: *max_degree
+      output_degree: 1
+      parities: *natural_parities
+      dropped: [["((1,0)1,(1,0)1)", 0], ["((1,1)2,(1,0)1)", 1],
+        ["((1,1)2,(1,1)2)", 0], ["((1,1)2,(2,0)2)", 0], ["((2,0)2,(1,0)1)", 1],
+        ["((2,0)2,(2,0)2)", 0], ["((2,0)2,(3,1)2)", 0], ["((2,1)3,(3,0)3)", 0],
+        ["((2,1)3,(4,1)3)", 0], ["((2,2)2,(2,2)2)", 0], ["((2,2)4,(2,1)3)", 1],
+        ["((2,2)4,(2,2)4)", 0], ["((2,2)4,(4,0)4)", 0], ["((2,2)4,(4,2)4)", 0],
+        ["((3,0)3,(1,1)2)", 1], ["((3,0)3,(2,0)2)", 1], ["((3,0)3,(3,0)3)", 0],
+        ["((3,0)3,(3,2)3)", 0], ["((3,0)3,(4,1)3)", 0], ["((3,1)4,(3,3)4)", 0],
+        ["((3,1)4,(4,0)4)", 0], ["((3,2)3,(3,3)2)", 1], ["((3,3)4,(3,0)3)", 1],
+        ["((3,3)4,(4,0)4)", 0], ["((4,0)4,(2,1)3)", 1], ["((4,0)4,(3,0)3)", 1],
+        ["((4,0)4,(4,0)4)", 0], ["((4,0)4,(4,2)4)", 0], ["((4,1)3,(2,0)2)", 1],
+        ["((4,2)4,(4,4)4)", 0]]
+    # reductions to fewer channels: channels of the result, largest l taken
+    # from each input, (l, parity) kept, and weights per central element
+    i1:
+      channels: 12
+      degrees: [3, 3, 3, 1]       # of A, AA, AAA, AAAA
+      parities: &natural_parities_3 [[0, 1], [1, -1], [2, 1], [3, -1]]
+      per_element: true
+    i:                            # sent to the neighbours by the second layer
+      channels: &message_channels 32
+      degrees: [3]                # of I1
+      parities: *natural_parities_3
+      per_element: false
+    rho:                          # invariants of the first layer
+      channels: &invariants 17
+      degrees: [0, 0, 0, 0]       # of A, AA, AAA, AAAA
+      parities: &invariant_parity [[0, 1]]
+      per_element: true
+
+  # second layer: products of up to four sums over the neighbours of the
+  # equivariant features I of the first layer (B, BB, BBB, BBBB)
+  second:
+    channels: &second_channels 32    # radial functions R1, of B0 and YI
+    yi:                              # sum over the neighbours of R1 Y x I
+      max_degree: *max_degree
+      output_degree: 3
+      parities: &all_parities [[0, 1], [1, -1], [1, 1], [2, -1], [2, 1], [3, -1],
+        [3, 1], [4, -1], [4, 1], [5, -1], [5, 1], [6, -1], [6, 1]]
+      dropped: []
+    b:
+      channels: &second_reduced 64   # and of B1, BB1, BB2
+      degrees: [3, 3]                # of YI, B0
+      parities: *all_parities
+      per_element: false
+    bb:
+      max_degree: 3
+      output_degree: 3
+      parities: &pseudo_parities [[0, 1], [1, -1], [1, 1], [2, -1], [2, 1], [3, -1],
+        [3, 1], [4, -1], [4, 1], [5, -1], [5, 1], [6, -1], [6, 1], [0, -1]]
+      dropped: []
+    bbb:
+      max_degree: 3
+      output_degree: 0
+      parities: *natural_parities
+      dropped: [["((1,0)1,1)", 0], ["((1,1)2,2)", 0], ["((2,0)2,2)", 0],
+        ["((2,1)3,3)", 0], ["((3,0)3,3)", 0], ["((3,1)2,2)", 0], ["((3,2)3,3)", 0]]
+    bbbb:
+      max_degree: 3
+      output_degree: 0
+      parities: *natural_parities
+      dropped: [["((1,0)1,(1,0)1)", 0], ["((1,1)2,(1,1)2)", 0],
+        ["((2,0)2,(2,0)2)", 0], ["((2,2)2,(2,2)2)", 0], ["((3,0)3,(3,0)3)", 0]]
+    i2:                              # invariants of the second layer
+      channels: *invariants
+      degrees: [0, 0, 0, 0]          # of B, BB, BBB, BBBB
+      parities: *invariant_parity
+      per_element: true
+
+upstream:
+  # files of the archive
+  members:
+    index: GRACE-2L-OMAT-large-ft-AM/checkpoint.index
+    data: GRACE-2L-OMAT-large-ft-AM/checkpoint.data-00000-of-00001
+    instructions: GRACE-2L-OMAT-large-ft-AM/model.yaml
+  # a variable "model/instructions/A/lin_transform/w/.ATTRIBUTES/VARIABLE_VALUE"
+  # of the checkpoint is the parameter "A.lin_transform.w" of the rewrite
+  variable_prefix: model/instructions/
+  variable_suffix: /.ATTRIBUTES/VARIABLE_VALUE
+  # instructions of model.yaml, with the arguments the rewrite is written for:
+  # an instruction which is missing or added, or another value, is refused
+  instructions:
+    BondLength:
+      __cls__: tensorpotential.instructions.compute.BondLength
+      instruction_with_bonds: null
+    ScaledBondVector:
+      __cls__: tensorpotential.instructions.compute.ScaledBondVector
+      bonds: null
+    RadialBasis:
+      __cls__: tensorpotential.instructions.compute.RadialBasis
+      basis_type: Cheb
+      nfunc: *radial_basis
+      p: *cutoff_power
+      normalized: false
+      rcut: *radius
+    R:
+      __cls__: tensorpotential.instructions.compute.MLPRadialFunction_v2
+      hidden_layers: *radial_hidden
+      activation: [silu, silu]
+      normalize: true
+      chem_embedding: null
+      n_rad_max: *first_channels
+      lmax: *max_degree
+    Y:
+      __cls__: tensorpotential.instructions.compute.SphericalHarmonic
+      lmax: *max_degree
+    Z:
+      __cls__: tensorpotential.instructions.compute.ScalarChemicalEmbedding
+      embedding_size: *embedding_size
+    A:
+      __cls__: tensorpotential.instructions.compute.SingleParticleBasisFunctionScalarInd
+      indicator: {_instruction_: true, name: Z}
+      indicator_l_depend: false
+      sum_neighbors: true
+      avg_n_neigh: *avg_num_neighbors
+      lmax: null
+      radial: {_instruction_: true, name: R}
+      angular: {_instruction_: true, name: Y}
+    A1:
+      __cls__: tensorpotential.instructions.compute.FCRight2Left
+      left_coefs: true
+      is_central_atom_type_dependent: null
+      normalize: true
+      norm_out: true
+      left: {_instruction_: true, name: A}
+      right: {_instruction_: true, name: A}
+      n_out: *first_channels
+    AA:
+      __cls__: tensorpotential.instructions.compute.ProductFunction
+      is_left_right_equal: true
+      lmax_left: null
+      lmax_right: null
+      lmax_hist: null
+      lmax_hist_left: null
+      lmax_hist_right: null
+      history_drop_list: null
+      max_sum_l: null
+      keep_parity: *natural_parities
+      normalize: true
+      left: {_instruction_: true, name: A1}
+      right: {_instruction_: true, name: A1}
+      lmax: *max_degree
+      Lmax: 4
+    AA1:
+      __cls__: tensorpotential.instructions.compute.FCRight2Left
+      left_coefs: true
+      is_central_atom_type_dependent: null
+      normalize: true
+      norm_out: true
+      left: {_instruction_: true, name: AA}
+      right: {_instruction_: true, name: A}
+      n_out: *first_channels
+    AAA:
+      __cls__: tensorpotential.instructions.compute.ProductFunction
+      is_left_right_equal: null
+      lmax_left: null
+      lmax_right: null
+      lmax_hist: null
+      lmax_hist_left: null
+      lmax_hist_right: null
+      history_drop_list: null
+      max_sum_l: null
+      keep_parity: *natural_parities
+      normalize: true
+      left: {_instruction_: true, name: AA1}
+      right: {_instruction_: true, name: A}
+      lmax: *max_degree
+      Lmax: 3
+    AA2:
+      __cls__: tensorpotential.instructions.compute.FCRight2Left
+      left_coefs: true
+      is_central_atom_type_dependent: null
+      normalize: true
+      norm_out: true
+      left: {_instruction_: true, name: AA}
+      right: {_instruction_: true, name: A}
+      n_out: *first_channels
+    AAAA:
+      __cls__: tensorpotential.instructions.compute.ProductFunction
+      is_left_right_equal: null
+      lmax_left: null
+      lmax_right: null
+      lmax_hist: null
+      lmax_hist_left: null
+      lmax_hist_right: null
+      history_drop_list: null
+      max_sum_l: null
+      keep_parity: *natural_parities
+      normalize: true
+      left: {_instruction_: true, name: AA2}
+      right: {_instruction_: true, name: AA2}
+      lmax: *max_degree
+      Lmax: 1
+    I1:
+      __cls__: tensorpotential.instructions.compute.FunctionReduceN
+      out_norm: false
+      is_central_atom_type_dependent: true
+      normalize: true
+      simplify: false
+      scale: 1.0
+      instructions: &first_products
+        - {_instruction_: true, name: A}
+        - {_instruction_: true, name: AA}
+        - {_instruction_: true, name: AAA}
+        - {_instruction_: true, name: AAAA}
+      ls_max: [3, 3, 3, 1]
+      n_out: 12
+      allowed_l_p: *natural_parities_3
+    I:
+      __cls__: tensorpotential.instructions.compute.FunctionReduceN
+      out_norm: false
+      is_central_atom_type_dependent: false
+      normalize: true
+      simplify: false
+      scale: 1.0
+      instructions: [{_instruction_: true, name: I1}]
+      ls_max: [3]
+      n_out: *message_channels
+      allowed_l_p: *natural_parities_3
+    rho:
+      __cls__: tensorpotential.instructions.compute.FunctionReduceN
+      out_norm: false
+      is_central_atom_type_dependent: true
+      normalize: true
+      simplify: false
+      scale: 1.0
+      instructions: *first_products
+      ls_max: [0, 0, 0, 0]
+      n_out: *invariants
+      allowed_l_p: *invariant_parity
+    I_nl_LN:
+      __cls__: tensorpotential.instructions.compute.InvariantLayerRMSNorm
+      type: only_nonlin
+      inpt: {_instruction_: true, name: rho}
+    R1:
+      __cls__: tensorpotential.instructions.compute.MLPRadialFunction_v2
+      hidden_layers: *radial_hidden
+      activation: [silu, silu]
+      normalize: true
+      chem_embedding: null
+      n_rad_max: *second_channels
+      lmax: *max_degree
+    B0:
+      __cls__: tensorpotential.instructions.compute.SingleParticleBasisFunctionScalarInd
+      indicator: {_instruction_: true, name: Z}
+      indicator_l_depend: false
+      sum_neighbors: true
+      avg_n_neigh: *avg_num_neighbors
+      lmax: null
+      radial: {_instruction_: true, name: R1}
+      angular: {_instruction_: true, name: Y}
+    YI:
+      __cls__: tensorpotential.instructions.compute.SingleParticleBasisFunctionEquivariantInd
+      radial: {_instruction_: true, name: R1}
+      radial_basis: null
+      hidden_layers: null
+      keep_parity: *all_parities
+      history_drop_list: null
+      l_max_ind: null
+      max_sum_l: null
+      sum_neighbors: true
+      avg_n_neigh: *avg_num_neighbors
+      normalize: true
+      angular: {_instruction_: true, name: Y}
+      indicator: {_instruction_: true, name: I}
+      lmax: *max_degree
+      Lmax: 3
+    B:
+      __cls__: tensorpotential.instructions.compute.FunctionReduceN
+      out_norm: false
+      is_central_atom_type_dependent: false
+      normalize: true
+      simplify: false
+      scale: 1.0
+      instructions:
+        - {_instruction_: true, name: YI}
+        - {_instruction_: true, name: B0}
+      ls_max: [3, 3]
+      n_out: *second_reduced
+      allowed_l_p: *all_parities
+    B1:
+      __cls__: tensorpotential.instructions.compute.FCRight2Left
+      left_coefs: true
+      is_central_atom_type_dependent: null
+      normalize: true
+      norm_out: true
+      left: {_instruction_: true, name: B}
+      right: {_instruction_: true, name: B}
+      n_out: *second_reduced
+    BB:
+      __cls__: tensorpotential.instructions.compute.ProductFunction
+      is_left_right_equal: true
+      lmax_left: null
+      lmax_right: null
+      lmax_hist: null
+      lmax_hist_left: null
+      lmax_hist_right: null
+      history_drop_list: null
+      max_sum_l: null
+      keep_parity: *pseudo_parities
+      normalize: true
+      left: {_instruction_: true, name: B1}
+      right: {_instruction_: true, name: B1}
+      lmax: 3
+      Lmax: 3
+    BB1:
+      __cls__: tensorpotential.instructions.compute.FCRight2Left
+      left_coefs: true
+      is_central_atom_type_dependent: null
+      normalize: true
+      norm_out: true
+      left: {_instruction_: true, name: BB}
+      right: {_instruction_: true, name: B}
+      n_out: *second_reduced
+    BBB:
+      __cls__: tensorpotential.instructions.compute.ProductFunction
+      is_left_right_equal: null
+      lmax_left: null
+      lmax_right: null
+      lmax_hist: null
+      lmax_hist_left: null
+      lmax_hist_right: null
+      history_drop_list: null
+      max_sum_l: null
+      keep_parity: *natural_parities
+      normalize: true
+      left: {_instruction_: true, name: BB1}
+      right: {_instruction_: true, name: B}
+      lmax: 3
+      Lmax: 0
+    BB2:
+      __cls__: tensorpotential.instructions.compute.FCRight2Left
+      left_coefs: true
+      is_central_atom_type_dependent: null
+      normalize: true
+      norm_out: true
+      left: {_instruction_: true, name: BB}
+      right: {_instruction_: true, name: B}
+      n_out: *second_reduced
+    BBBB:
+      __cls__: tensorpotential.instructions.compute.ProductFunction
+      is_left_right_equal: null
+      lmax_left: null
+      lmax_right: null
+      lmax_hist: null
+      lmax_hist_left: null
+      lmax_hist_right: null
+      history_drop_list: null
+      max_sum_l: null
+      keep_parity: *natural_parities
+      normalize: true
+      left: {_instruction_: true, name: BB2}
+      right: {_instruction_: true, name: BB2}
+      lmax: 3
+      Lmax: 0
+    I2:
+      __cls__: tensorpotential.instructions.compute.FunctionReduceN
+      out_norm: false
+      is_central_atom_type_dependent: true
+      normalize: true
+      simplify: false
+      scale: 1.0
+      instructions:
+        - {_instruction_: true, name: B}
+        - {_instruction_: true, name: BB}
+        - {_instruction_: true, name: BBB}
+        - {_instruction_: true, name: BBBB}
+      ls_max: [0, 0, 0, 0]
+      n_out: *invariants
+      allowed_l_p: *invariant_parity
+    I_0_LN:
+      __cls__: tensorpotential.instructions.compute.InvariantLayerRMSNorm
+      type: full
+      inpt: {_instruction_: true, name: I2}
+    atomic_energy:
+      __cls__: tensorpotential.instructions.output.CreateOutputTarget
+      initial_value: 0.0
+      l: 0
+    LinMLPOut2ScalarTarget:
+      __cls__: tensorpotential.instructions.output.LinMLPOut2ScalarTarget
+      hidden_layers: [*readout_hidden]
+      n_out: 1
+      normalize: null
+      activation: tanh
+      origin:
+        - {_instruction_: true, name: I_nl_LN}
+        - {_instruction_: true, name: I_0_LN}
+    TrainableShiftTarget:
+      __cls__: tensorpotential.instructions.output.TrainableShiftTarget
+      l: 0

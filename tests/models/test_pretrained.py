@@ -12,6 +12,7 @@ from torchms.data import Structures
 from torchms.models import (
     ALIGNN,
     CHGNet,
+    GRACE,
     M3GNet,
     MACE,
     OrbV3,
@@ -19,6 +20,7 @@ from torchms.models import (
     cdvae,
     chgnet,
     diffcsp,
+    grace,
     m3gnet,
     mace,
     orb,
@@ -119,6 +121,7 @@ def test_from_pretrained(tmp_path):
 MODELS = (
     ALIGNN,
     CHGNet,
+    GRACE,
     M3GNet,
     MACE,
     OrbV3,
@@ -180,6 +183,7 @@ def test_checkpoints_are_read_from_the_configurations(tmp_path):
         "diffcsp",
         "diffcsp_pp",
         "flowmm",
+        "grace",
         "mattergen",
         "mattersim",
     }
@@ -208,7 +212,7 @@ def test_checkpoints_are_read_from_the_configurations(tmp_path):
     }
 
 
-PACKAGES = (alignn, cdvae, chgnet, diffcsp, m3gnet, mace, orb)
+PACKAGES = (alignn, cdvae, chgnet, diffcsp, grace, m3gnet, mace, orb)
 
 
 @pytest.mark.parametrize("package", PACKAGES, ids=lambda package: package.__name__)
