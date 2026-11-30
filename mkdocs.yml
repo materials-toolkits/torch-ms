@@ -98,6 +98,7 @@ nav:
           - CHGNet: models/chgnet.md
           - ALIGNN: models/alignn.md
           - MatterSim: models/mattersim.md
+          - GRACE: models/grace.md
       - Generative models:
           - ADiT: models/adit.md
           - CDVAE: models/cdvae.md

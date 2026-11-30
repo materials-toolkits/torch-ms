@@ -40,6 +40,14 @@
 
 ::: torchms.models.alignn.config
 
+### GRACE
+
+::: torchms.models.grace.model
+
+::: torchms.models.grace.config
+
+::: torchms.models.grace.couplings
+
 ## Generative models
 
 ### ADiT
@@ -161,3 +169,7 @@
 ### Reading of pickled files
 
 ::: torchms.models.estimator.reader
+
+### Reading of checkpoints of TensorFlow
+
+::: torchms.models.estimator.tensor_bundle

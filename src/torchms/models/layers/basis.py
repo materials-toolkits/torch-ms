@@ -131,6 +131,145 @@ def spherical_harmonics(
     )
 
 
+def real_spherical_harmonics(
+    vectors: Float[torch.Tensor, "n 3"], max_degree: int
+) -> Float[torch.Tensor, "n harmonics"]:
+    """Real spherical harmonics of the direction of vectors, of any degree.
+
+    The usual real harmonics, with z as polar axis, without the phase of
+    Condon and Shortley: for m > 0 the harmonic of m varies as cos(m phi),
+    the one of -m as sin(m phi). They are ordered by degree l, then by m from
+    -l to l, and normalized as the ones of spherical_harmonics: the 2l+1
+    harmonics of a degree have a squared norm of 2l+1, the integral
+    normalization times sqrt(4 pi).
+
+    They are the harmonics of e3nn in another basis: spherical_harmonics of a
+    vector (x, y, z), up to l = 3, are these harmonics of (z, x, y).
+
+    Args:
+        vectors: Vectors, normalized here.
+        max_degree: Largest degree l.
+
+    Returns:
+        (max_degree + 1)^2 harmonics of each vector.
+
+    Examples:
+        >>> harmonics = real_spherical_harmonics(torch.tensor([[0.0, 0.0, 2.0]]), 4)
+        >>> harmonics.shape
+        torch.Size([1, 25])
+        >>> harmonics[0, :4]  # l = 1 is (y, z, x)
+        tensor([1.0000, 0.0000, 1.7321, 0.0000])
+        >>> harmonics[0, 16:25].square().sum()  # squared norm of l = 4
+        tensor(9.)
+    """
+    x, y, z = F.normalize(vectors, dim=-1).unbind(dim=-1)
+
+    # cos(m phi) sin^m(theta) and sin(m phi) sin^m(theta): real and imaginary
+    # parts of (x + iy)^m
+    cosines, sines = [torch.ones_like(x)], [torch.zeros_like(x)]
+    for _ in range(max_degree):
+        cosine, sine = cosines[-1], sines[-1]
+        cosines.append(cosine * x - sine * y)
+        sines.append(sine * x + cosine * y)
+
+    # associated Legendre functions divided by sin^m(theta), by recurrence on l
+    associated: dict[tuple[int, int], torch.Tensor] = {}
+    for m in range(max_degree + 1):
+        associated[m, m] = torch.full_like(z, float(math.prod(range(1, 2 * m, 2))))
+        if m < max_degree:
+            associated[m + 1, m] = (2 * m + 1) * z * associated[m, m]
+        for degree in range(m + 2, max_degree + 1):
+            associated[degree, m] = (
+                (2 * degree - 1) * z * associated[degree - 1, m]
+                - (degree + m - 1) * associated[degree - 2, m]
+            ) / (degree - m)
+
+    harmonics = []
+    for degree in range(max_degree + 1):
+        for m in range(-degree, degree + 1):
+            order = abs(m)
+            norm = math.sqrt(
+                (2 * degree + 1)
+                * math.factorial(degree - order)
+                / math.factorial(degree + order)
+            )
+            if m == 0:
+                harmonics.append(norm * associated[degree, 0])
+            else:
+                phase = cosines[order] if m > 0 else sines[order]
+                harmonics.append(
+                    math.sqrt(2.0) * norm * associated[degree, order] * phase
+                )
+
+    return torch.stack(harmonics, dim=-1)
+
+
+def clebsch_gordan(l1: int, l2: int, l3: int) -> np.ndarray:
+    """Clebsch-Gordan coefficients of complex spherical harmonics.
+
+    <l1 m1 l2 m2 | l3 m3>, with the phase convention of Condon and Shortley,
+    from the formula of Racah, in double precision.
+
+    Args:
+        l1: Degree of the first harmonics.
+        l2: Degree of the second harmonics.
+        l3: Degree of the coupled harmonics.
+
+    Returns:
+        Coefficients indexed by [m3 + l3, m1 + l1, m2 + l2], shape
+        (2 l3 + 1, 2 l1 + 1, 2 l2 + 1), zero where m3 != m1 + m2 or when the
+        degrees do not form a triangle.
+
+    Examples:
+        >>> cg = clebsch_gordan(1, 1, 0)
+        >>> float(cg[0, 0, 2]), float(cg[0, 1, 1]), float(cg[0, 2, 0])  # 1/sqrt(3)
+        (0.5773502691896257, -0.5773502691896257, 0.5773502691896257)
+    """
+    coefficients = np.zeros((2 * l3 + 1, 2 * l1 + 1, 2 * l2 + 1))
+    if not abs(l1 - l2) <= l3 <= l1 + l2:
+        return coefficients
+
+    factorial = math.factorial
+    triangle = (
+        factorial(l1 + l2 - l3)
+        * factorial(l1 - l2 + l3)
+        * factorial(-l1 + l2 + l3)
+        / factorial(l1 + l2 + l3 + 1)
+    )
+    for m1 in range(-l1, l1 + 1):
+        for m2 in range(-l2, l2 + 1):
+            m3 = m1 + m2
+            if abs(m3) > l3:
+                continue
+            prefactor = math.sqrt(
+                (2 * l3 + 1)
+                * triangle
+                * factorial(l1 + m1)
+                * factorial(l1 - m1)
+                * factorial(l2 + m2)
+                * factorial(l2 - m2)
+                * factorial(l3 + m3)
+                * factorial(l3 - m3)
+            )
+            total = 0.0
+            for k in range(l1 + l2 - l3 + 1):
+                terms = (
+                    l1 + l2 - l3 - k,
+                    l1 - m1 - k,
+                    l2 + m2 - k,
+                    l3 - l2 + m1 + k,
+                    l3 - l1 - m2 + k,
+                )
+                if min(terms) < 0:
+                    continue
+                total += (-1) ** k / (
+                    factorial(k) * math.prod(factorial(term) for term in terms)
+                )
+            coefficients[m3 + l3, m1 + l1, m2 + l2] = prefactor * total
+
+    return coefficients
+
+
 def sine_bessel(
     distance: Float[torch.Tensor, "n"],
     frequencies: Float[torch.Tensor, "num_bases"],

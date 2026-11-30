@@ -40,8 +40,14 @@ functions of degree 0 to 3 in closed form instead, from the same roots.
 | `AngleBasis` | Fourier basis `cos(k angle)`, and `sin(k angle)` on demand | — | `LineGraphNetwork` |
 | `spherical_harmonics` | the 16 real spherical harmonics of a direction, `l <= 3` | e3nn, through orb-models | orb-v3, MACE, `EquivariantNetwork` |
 | `gaunt_coefficients` | couplings of two of these harmonics into a third | — | `EquivariantNetwork` |
+| `real_spherical_harmonics` | real spherical harmonics of any degree, z as polar axis, of norm `2l+1` per degree | — | GRACE |
+| `clebsch_gordan` | Clebsch-Gordan coefficients of complex harmonics, ⟨l1 m1 l2 m2 \| l3 m3⟩ | — | GRACE |
 
 The Gaunt coefficients are computed in the library by an exact quadrature on the sphere.
+`real_spherical_harmonics` are the harmonics of e3nn in another basis: `spherical_harmonics`
+of `(x, y, z)` are `real_spherical_harmonics` of `(z, x, y)`. They are computed by the
+recurrence of the associated Legendre functions, and the Clebsch-Gordan coefficients by the
+formula of Racah, both in double precision; they are checked against sympy.
 
 ## Fractional coordinates and time
 
