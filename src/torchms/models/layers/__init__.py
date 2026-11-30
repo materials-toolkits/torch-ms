@@ -14,7 +14,9 @@
   M3GNet, CHGNet or DPA-3 do;
 * equivariant_network: EquivariantNetwork, a network of the energy which only
   uses pairs of atoms and takes products of sums of spherical harmonics, as
-  MACE does.
+  MACE does;
+* e3nn: the equivariant operations of e3nn (representations, Wigner 3j
+  symbols, linear layers, tensor products, gates), which NequIP uses.
 
 The two networks of the energy were written for this library: they have no
 pretrained weights and no model of the library is built on them.

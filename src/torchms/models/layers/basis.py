@@ -36,9 +36,9 @@ import torch.nn.functional as F
 from jaxtyping import Float, Int
 from torch import nn
 
-# Largest degree l of spherical_harmonics, which is written out degree by
-# degree, and of gaunt_coefficients. It is what these functions implement, not
-# a setting: a model cannot ask for another one.
+# Largest degree l of spherical_harmonics written out degree by degree, and of
+# gaunt_coefficients. It is what these functions implement, not a setting:
+# spherical_harmonics of a higher degree come from a recurrence instead.
 MAX_DEGREE = 3
 
 NUM_HARMONICS = (MAX_DEGREE + 1) ** 2
@@ -72,13 +72,20 @@ def polynomial_cutoff(
 
 
 def spherical_harmonics(
-    vectors: Float[torch.Tensor, "n 3"],
-) -> Float[torch.Tensor, "n 16"]:
-    """Real spherical harmonics up to l = 3 of the direction of vectors.
+    vectors: Float[torch.Tensor, "n 3"], max_degree: int = MAX_DEGREE
+) -> Float[torch.Tensor, "n harmonics"]:
+    """Real spherical harmonics up to l = max_degree of the direction of vectors.
 
     Convention of e3nn with the "component" normalization: the 2l+1 harmonics
     of a degree l have a squared norm of 2l+1 for any direction. A vector of
     length zero gives the harmonics of the zero vector.
+
+    Up to l = 3 they are written out, as e3nn writes them; above, they are
+    real_spherical_harmonics of the vector (z, x, y), the same functions.
+
+    Args:
+        vectors: Vectors, normalized here.
+        max_degree: Largest degree l, 3 by default.
 
     Examples:
         >>> harmonics = spherical_harmonics(torch.tensor([[0.0, 2.0, 0.0]]))
@@ -87,6 +94,9 @@ def spherical_harmonics(
         >>> harmonics[0, 1:4].square().sum(), harmonics[0, 4:9].square().sum()
         (tensor(3.), tensor(5.))
     """
+    if max_degree > MAX_DEGREE:
+        return real_spherical_harmonics(vectors[..., [2, 0, 1]], max_degree)
+
     x, y, z = F.normalize(vectors, dim=-1).unbind(dim=-1)
 
     y2 = y.pow(2)
@@ -120,7 +130,7 @@ def spherical_harmonics(
         dim=-1,
     )
 
-    return torch.cat(
+    harmonics = torch.cat(
         [
             degree_0,
             math.sqrt(3.0) * degree_1,
@@ -129,6 +139,7 @@ def spherical_harmonics(
         ],
         dim=-1,
     )
+    return harmonics[..., : (max_degree + 1) ** 2]
 
 
 def real_spherical_harmonics(

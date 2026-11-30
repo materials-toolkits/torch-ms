@@ -1,0 +1,123 @@
+# NequIP-OAM of nequip: weights, graphs and hyperparameters, read by model.py.
+# Four sizes, S, M, L and XL, trained on OMat24, fine-tuned on sAlex and MPtrj;
+# published on nequip.net (mir-group/NequIP-OAM-XL:0.1...) under CC BY 4.0.
+# The sections graph, model and upstream are the ones of XL, the largest and
+# the most accurate; variants says what the other sizes change.
+
+default_weights: nequip-oam-xl
+
+# packages of torch.package of the models (.nequip.zip), read by model.py
+# without nequip; one record of Zenodo, which does not change
+checkpoints:
+  nequip-oam-xl:
+    - url: https://zenodo.org/records/18775904/files/NequIP-OAM-XL-0.1.nequip.zip
+      sha256: 99c3799b28026f1ecf66c413292038a27a0749d4d4d7cd0b3a642f2e68df9e9c
+  nequip-oam-l:
+    - url: https://zenodo.org/records/18775904/files/NequIP-OAM-L-0.1.nequip.zip
+      sha256: 5d01a4fab228abb3cdb6ace0033f93993729956bca6a42234a2a8816825b9a0f
+  nequip-oam-m:
+    - url: https://zenodo.org/records/18775904/files/NequIP-OAM-M-0.1.nequip.zip
+      sha256: 3b528d235a98d6daa582ab17d4bac44aa108659b8a69046ba8f4f51c257fb328
+  nequip-oam-s:
+    - url: https://zenodo.org/records/18775904/files/NequIP-OAM-S-0.1.nequip.zip
+      sha256: 63d4bafd872850a014fd21dedeea416b61173a17750dee0b2b8dd2b126f407aa
+
+# atoms closer than the radius are connected, periodic images of an atom
+# included
+graph:
+  radius: &radius 6.0             # Å
+
+model:
+  # elements of the model, in the order of its types
+  elements: [H, He, Li, Be, B, C, N, O, F, Ne, Na, Mg, Al, Si, P, S, Cl, Ar, K,
+    Ca, Sc, Ti, V, Cr, Mn, Fe, Co, Ni, Cu, Zn, Ga, Ge, As, Se, Br, Kr, Rb, Sr, Y,
+    Zr, Nb, Mo, Tc, Ru, Rh, Pd, Ag, Cd, In, Sn, Sb, Te, I, Xe, Cs, Ba, La, Ce, Pr,
+    Nd, Pm, Sm, Eu, Gd, Tb, Dy, Ho, Er, Tm, Yb, Lu, Hf, Ta, W, Re, Os, Ir, Pt, Au,
+    Hg, Tl, Pb, Bi, Ac, Th, Pa, U, Np, Pu]
+  embedding_size: 32          # embedding of the type, the features of the first layer
+  max_degree: 4               # largest l of the harmonics of the edges
+  parity: true                # whether the harmonics of odd l are odd (1o, 3o)
+  num_layers: 6
+  # features of the atoms after each layer but the last, which keeps scalars
+  features: 320x0e+96x1o+64x2e+32x3o+32x4e
+  last_features: 320x0e
+  num_bessels: 8              # Bessel functions of the length of an edge
+  cutoff_power: 5             # power of the polynomial cutoff
+  edge_factor: 0.17453292519943295  # factor of the embedding of the edges
+  radial_hidden: 128          # hidden layer of the network of the weights of an edge
+  # 1 / sqrt of the mean number of neighbours, which divides the messages
+  scatter_norm_factor: 0.12698773170127226
+  # constant of the normalized SiLU of e3nn (normalize2mom)
+  activation: 1.6791767923989418
+  # repulsion of Ziegler, Biersack and Littmark between the nuclei, as nequip
+  # writes it (pair_potential.py), in metal units
+  zbl:
+    power: 0.23                       # exponent of Z in the screening length
+    screening_length: 0.46850         # Å
+    coefficients: [0.02817, 0.28022, 0.50986, 0.18175]
+    exponents: [-0.20162, -0.40290, -0.94229, -3.19980]
+    coulomb: 14.399645                # e² / (4 π ε0) in eV Å
+
+upstream:
+  # members of the package
+  pickle: model/eager_model.pkl
+  metadata: model/package_metadata.txt
+  # versions of the package the rewrite is written for (package_metadata.txt)
+  versions:
+    nequip: 0.15.0
+    e3nn: 0.5.6
+  # tensors of the network in the pickle start with this, the others are left
+  # out; so are the empty tensors and these buffers of e3nn
+  prefix: sole_model.model.func.
+  dropped_buffers: [output_mask]
+  # classes of the modules of the network, by name; {layer} is each layer
+  modules:
+    "": nequip.nn._graph_mixin.SequentialGraphNetwork
+    spharm: nequip.nn.embedding._edge.SphericalHarmonicEdgeAttrs
+    edge_norm: nequip.nn.embedding._edge.EdgeLengthNormalizer
+    bessel_encode: nequip.nn.embedding._edge.BesselEdgeLengthEncoding
+    bessel_encode.cutoff: nequip.nn.embedding.cutoffs.PolynomialCutoff
+    factor: nequip.nn.misc.ApplyFactor
+    type_embed: nequip.nn.embedding.node.NodeTypeEmbed
+    per_atom_energy_readout: nequip.nn.mlp.ScalarMLP
+    per_type_energy_scale_shift: nequip.nn.atomwise.PerTypeScaleShift
+    pair_potential: nequip.nn.pair_potential.ZBL
+    total_energy_sum: nequip.nn.atomwise.AtomwiseReduce
+    "{layer}": nequip.nn.convnetlayer.ConvNetLayer
+    "{layer}.conv": nequip.nn.interaction_block.InteractionBlock
+    "{layer}.conv.linear_1": e3nn.o3._linear.Linear
+    "{layer}.conv.tp_scatter.tp": e3nn.o3._tensor_product._tensor_product.TensorProduct
+    "{layer}.conv.edge_mlp": nequip.nn.mlp.ScalarMLPFunction
+    "{layer}.conv.linear_2": e3nn.o3._linear.Linear
+    "{layer}.equivariant_nonlin": e3nn.nn._gate.Gate
+  # self-connection of the layers but the first one, which has none
+  self_connection: e3nn.o3._tensor_product._sub.FullyConnectedTensorProduct
+
+# what the networks of the other weights change, by section; a value of
+# upstream.versions replaces the one of XL
+variants:
+  nequip-oam-l:
+    model:
+      embedding_size: 48
+      max_degree: 3
+      features: 128x0e+64x1o+32x2e+32x3o
+      last_features: 128x0e
+    upstream:
+      versions: {nequip: 0.14.0}     # L was packaged by an older nequip
+  nequip-oam-m:
+    model:
+      max_degree: 2
+      num_layers: 4
+      features: 128x0e+64x1o+32x2e
+      last_features: 128x0e
+  nequip-oam-s:
+    graph:
+      radius: 4.5
+    model:
+      max_degree: 1
+      parity: false                  # 1e: vectors invariant under the inversion
+      num_layers: 2
+      features: 128x0e+64x1e
+      last_features: 128x0e
+      edge_factor: 0.310280755910103
+      scatter_norm_factor: 0.1976766482640748

@@ -14,31 +14,7 @@ import pickle
 
 import torch
 
-from torchms.models.estimator.reader import Placeholder, read_pickle
-
-
-def _collect(
-    module: Placeholder,
-    prefix: str,
-    tensors: dict[str, torch.Tensor],
-    modules: dict[str, Placeholder],
-) -> None:
-    """Tensors and submodules of a placeholder of a torch module, recursively."""
-    attributes = module.attributes()
-    modules[prefix.rstrip(".")] = module
-
-    for name, parameter in attributes.get("_parameters", {}).items():
-        if isinstance(parameter, torch.Tensor):
-            tensors[prefix + name] = parameter.detach()
-
-    skipped = attributes.get("_non_persistent_buffers_set", set())
-    for name, buffer in attributes.get("_buffers", {}).items():
-        if isinstance(buffer, torch.Tensor) and name not in skipped:
-            tensors[prefix + name] = buffer
-
-    for name, child in attributes.get("_modules", {}).items():
-        if isinstance(child, Placeholder):
-            _collect(child, f"{prefix}{name}.", tensors, modules)
+from torchms.models.estimator.reader import Placeholder, module_tensors, read_pickle
 
 
 def read_model(
@@ -57,12 +33,7 @@ def read_model(
     Raises:
         pickle.UnpicklingError: If the file is not a pickled torch module.
     """
-    model = read_pickle(file_name)
-    if not isinstance(model, Placeholder) or "_modules" not in model.attributes():
-        raise pickle.UnpicklingError(f"{file_name} is not a pickled torch module")
-
-    tensors: dict[str, torch.Tensor] = {}
-    modules: dict[str, Placeholder] = {}
-    _collect(model, "", tensors, modules)
-
-    return tensors, modules
+    try:
+        return module_tensors(read_pickle(file_name))
+    except pickle.UnpicklingError as e:
+        raise pickle.UnpicklingError(f"{file_name} is {e}") from e

@@ -48,6 +48,12 @@
 
 ::: torchms.models.grace.couplings
 
+### NequIP
+
+::: torchms.models.nequip.model
+
+::: torchms.models.nequip.config
+
 ## Generative models
 
 ### ADiT
@@ -141,6 +147,10 @@
 ### EquivariantNetwork
 
 ::: torchms.models.layers.equivariant_network
+
+### e3nn
+
+::: torchms.models.layers.e3nn
 
 ## Energy estimator
 

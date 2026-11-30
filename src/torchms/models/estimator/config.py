@@ -79,7 +79,7 @@ def config_files() -> dict[str, Path]:
     Examples:
         >>> sorted(config_files())  # doctest: +NORMALIZE_WHITESPACE
         ['adit', 'alignn', 'cdvae', 'chgnet', 'crystalflow', 'diffcsp', 'diffcsp_pp', 'flowmm',
-         'grace', 'm3gnet', 'mace', 'mattergen', 'mattersim', 'orb']
+         'grace', 'm3gnet', 'mace', 'mattergen', 'mattersim', 'nequip', 'orb']
     """
     directory = Path(__file__).parent.parent
 

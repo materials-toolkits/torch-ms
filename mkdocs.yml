@@ -99,6 +99,7 @@ nav:
           - ALIGNN: models/alignn.md
           - MatterSim: models/mattersim.md
           - GRACE: models/grace.md
+          - NequIP: models/nequip.md
       - Generative models:
           - ADiT: models/adit.md
           - CDVAE: models/cdvae.md
@@ -114,6 +115,7 @@ nav:
           - GemNet-T: models/gemnet.md
           - LineGraphNetwork: models/line-graph-network.md
           - EquivariantNetwork: models/equivariant-network.md
+          - e3nn: models/e3nn.md
   - Design notes:
       - Batching convention: design/batching.md
       - Graph conventions: design/graphs.md
