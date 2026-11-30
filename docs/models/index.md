@@ -24,6 +24,7 @@ compared once with the original code, on the same 40 structures (253 for orb-v3)
 | [MatterSim](mattersim.md) | `MatterSim` | total energy | mattersim 1.2.5, MIT | official, 1M and 5M | 1.9e-6 eV/atom |
 | [ALIGNN](alignn.md) | `ALIGNN` | formation energy | alignn 2026.8.11, NIST | official | 4.8e-7 eV/atom with the same 12 neighbours |
 | [GRACE](grace.md) | `GRACE` | total energy | tensorpotential 0.6.2.2, **Academic Software Licence** | official, GRACE-2L-OAM-L | 2.2e-10 eV/atom, double precision |
+| [NequIP](nequip.md) | `NequIP` | total energy | nequip 0.15.0, MIT | official, NequIP-OAM S, M, L and XL | 3.3e-6 eV/atom (XL) to 4.9e-6 (S) |
 
 Forces, stress, magnetic moments and training are not included. orb-v3 is the model of the
 [energy estimator](../guide/energy.md); the other ones are not used by it. GRACE is under a
@@ -84,6 +85,7 @@ nearest neighbours, which is not defined when several neighbours are at the same
 | CHGNet | `AddRadiusGraph(6.0)`, `AddTriplets(radius=3.0, strict=True)`, `AddBonds()` |
 | ALIGNN | `AddRadiusGraph(5.0)`, `KeepNearestNeighbors(12)`, `AddLineGraph(radius=3.5, backtrack=True)` |
 | GRACE | `AddRadiusGraph(6.0)` |
+| NequIP | `AddRadiusGraph(6.0)`, 4.5 Å for S |
 | ADiT | none: its transformers read every atom of a structure |
 | CDVAE, encoder | a graph of bonds given with the structures, then `AddLineGraph(backtrack=True, same_atom=False)` |
 | CDVAE, decoder | `AddRadiusGraph(7.0)`, `KeepNearImages(1)`, `KeepNearestNeighbors(20)`, `MirrorEdges()`, `AddTriplets()`, `AddBonds()` |
@@ -128,6 +130,7 @@ from.
 | [GemNet-T](gemnet.md) ([arXiv:2106.08903](https://arxiv.org/abs/2106.08903)) | network on the edges of a symmetric graph and their triplets, one vector per atom and one matrix per structure | CDVAE (decoder), MatterGen |
 | [`LineGraphNetwork`](line-graph-network.md) | network of the energy on pairs, triplets and quadruplets, with their angles and dihedral angles | no model of the library |
 | [`EquivariantNetwork`](equivariant-network.md) | network of the energy on pairs only, with products of sums of spherical harmonics | no model of the library |
+| [e3nn](e3nn.md) | equivariant linear layers, tensor products and gates of e3nn, and its Wigner 3j symbols | NequIP |
 
 Each network takes its hyperparameters as the `Config` of its module, a frozen dataclass,
 and reads the graph it is given. The first four have no default value.

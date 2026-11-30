@@ -15,6 +15,7 @@ from torchms.models import (
     GRACE,
     M3GNet,
     MACE,
+    NequIP,
     OrbV3,
     alignn,
     cdvae,
@@ -23,6 +24,7 @@ from torchms.models import (
     grace,
     m3gnet,
     mace,
+    nequip,
     orb,
 )
 from torchms.models.estimator import weights
@@ -124,6 +126,7 @@ MODELS = (
     GRACE,
     M3GNet,
     MACE,
+    NequIP,
     OrbV3,
 )
 
@@ -186,6 +189,7 @@ def test_checkpoints_are_read_from_the_configurations(tmp_path):
         "grace",
         "mattergen",
         "mattersim",
+        "nequip",
     }
     for model, names in weights.CHECKPOINTS.items():
         for name, files in names.items():
@@ -212,7 +216,7 @@ def test_checkpoints_are_read_from_the_configurations(tmp_path):
     }
 
 
-PACKAGES = (alignn, cdvae, chgnet, diffcsp, grace, m3gnet, mace, orb)
+PACKAGES = (alignn, cdvae, chgnet, diffcsp, grace, m3gnet, mace, nequip, orb)
 
 
 @pytest.mark.parametrize("package", PACKAGES, ids=lambda package: package.__name__)

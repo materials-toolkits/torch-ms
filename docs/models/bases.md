@@ -38,7 +38,7 @@ functions of degree 0 to 3 in closed form instead, from the same roots.
 |---|---|---|---|
 | `legendre` | spherical harmonics `Y_l0` of an angle, from its cosine | matgl | M3GNet, DimeNet++, GemNet-T |
 | `AngleBasis` | Fourier basis `cos(k angle)`, and `sin(k angle)` on demand | — | `LineGraphNetwork` |
-| `spherical_harmonics` | the 16 real spherical harmonics of a direction, `l <= 3` | e3nn, through orb-models | orb-v3, MACE, `EquivariantNetwork` |
+| `spherical_harmonics` | the real spherical harmonics of e3nn of a direction, `l <= 3` written out, any degree by recurrence | e3nn, through orb-models | orb-v3, MACE, NequIP, `EquivariantNetwork` |
 | `gaunt_coefficients` | couplings of two of these harmonics into a third | — | `EquivariantNetwork` |
 | `real_spherical_harmonics` | real spherical harmonics of any degree, z as polar axis, of norm `2l+1` per degree | — | GRACE |
 | `clebsch_gordan` | Clebsch-Gordan coefficients of complex harmonics, ⟨l1 m1 l2 m2 \| l3 m3⟩ | — | GRACE |

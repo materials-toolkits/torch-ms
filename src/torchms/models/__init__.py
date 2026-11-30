@@ -1,7 +1,7 @@
 """Models of crystal structures and of molecules.
 
 Supervised models predict a property of a structure: OrbV3, MACE, M3GNet,
-MatterSim, CHGNet and GRACE its total energy, ALIGNN its formation energy.
+MatterSim, CHGNet, GRACE and NequIP its total energy, ALIGNN its formation energy.
 GRACE is for academic, non-commercial use only.
 
 Generative models generate structures: ADiT crystals and molecules, CDVAE,
@@ -48,6 +48,7 @@ from torchms.models.mattergen import (
     MatterGenSpaceGroup,
 )
 from torchms.models.mattersim import MatterSim
+from torchms.models.nequip import NequIP
 from torchms.models.orb import OrbV3
 
 __all__ = [
@@ -74,5 +75,6 @@ __all__ = [
     "MatterGenMagneticDensityHHIScore",
     "MatterGenSpaceGroup",
     "MatterSim",
+    "NequIP",
     "OrbV3",
 ]
