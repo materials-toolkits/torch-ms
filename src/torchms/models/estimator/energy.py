@@ -14,6 +14,7 @@ from torchms.data.hdf5 import HDF5Dataset
 from torchms.data.hull import Hull, energy_above_reference, load_hull
 from torchms.graph.transforms import attached_graph
 from torchms.models.estimator.calibration import load_correction
+from torchms.models.estimator.forces import Prediction, energy_forces_stress
 from torchms.models.estimator.pretrained import PretrainedModel
 
 # Estimator of the energies of LeMat-Bulk, see EnergyEstimator.from_lematerial.
@@ -129,11 +130,11 @@ class EnergyEstimator:
     torchms.data.hull), it gives the energy above this hull.
 
     from_lematerial loads the estimator of the energies of LeMat-Bulk, for
-    orb-v3-conservative-inf-mpa: its correction and its hull are the ones of the structures of LeMat-Bulk from
-    the Materials Project and Alexandria. They do not use the structures from
-    OQMD, whose energies are shifted for some elements: for them the estimated
-    energy is on the scale of the two other sources, not the energy stored in
-    LeMat-Bulk.
+    orb-v3-conservative-inf-mpa: its correction and its hull are the ones of
+    the structures of LeMat-Bulk from the Materials Project and Alexandria.
+    They do not use the structures from OQMD, whose energies are shifted for
+    some elements: for them the estimated energy is on the scale of the two
+    other sources, not the energy stored in LeMat-Bulk.
 
     Args:
         model: Pretrained model of the total energy, on the device the
@@ -174,8 +175,16 @@ class EnergyEstimator:
         hull: Hull | None = None,
         hull_source: str | None = None,
     ):
+        if not model.ENERGY:
+            raise ValueError(
+                f"{type(model).__name__} does not predict the total energy "
+                "of a structure"
+            )
+
         self.model = model
-        self.transform = model.transform()
+        # the graph of the configuration of the model, which may differ from the
+        # one of its config.yaml (NequIP-OAM-S)
+        self.transform = type(model).transform(model.config)
         self.device = next(model.parameters()).device
         self.correction: torch.Tensor | None = None
         self.hull = hull
@@ -311,6 +320,29 @@ class EnergyEstimator:
         estimator first, structures with a graph are expected to have the one
         of this transform.
         """
+        return self.energy(structures)
+
+    def forces(self, structures: Structures, stress: bool = False) -> Prediction:
+        """Estimate the energy, the forces on the atoms and the stress of structures.
+
+        The forces and the stress are the derivatives of the energy of the
+        model: the correction, constant for a composition, changes the energy
+        only. The graph is built from the coordinates by the transform of the
+        estimator: the one attached to the structures is not used.
+
+        Args:
+            structures: Batch of structures, on the device of the model.
+            stress: Whether to compute the stress, see
+                torchms.models.estimator.forces.Prediction. Only for structures
+                periodic along their three lattice vectors.
+
+        Returns:
+            Energy in eV, forces in eV/Å and stress in eV/Å³, without gradient.
+        """
+        return energy_forces_stress(self.energy, structures.without_graphs(), stress)
+
+    def energy(self, structures: Structures) -> Float[torch.Tensor, "n_struct"]:
+        """Total energy of each structure in eV, differentiable, see __call__."""
         if structures.graph is None:
             structures = self.transform(structures)
         graph = attached_graph(structures, self)

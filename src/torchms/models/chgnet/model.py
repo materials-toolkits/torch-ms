@@ -340,6 +340,7 @@ class CHGNet(PretrainedModel[Config]):
     """
 
     CONFIG = Config
+    ENERGY = True
     GRAPH_FIELDS = ("graph", "triplets", "bonds")
 
     element_table: torch.Tensor

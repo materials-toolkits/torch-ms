@@ -306,6 +306,7 @@ class OrbV3(PretrainedModel[Config]):
     """
 
     CONFIG = Config
+    ENERGY = True
 
     def __init__(self, config: Config | None = None):
         super().__init__(config)

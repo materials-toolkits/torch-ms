@@ -221,6 +221,7 @@ class MACE(PretrainedModel[Config]):
     """
 
     CONFIG = Config
+    ENERGY = True
 
     atomic_numbers: torch.Tensor
     atomic_energies: torch.Tensor

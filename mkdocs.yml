@@ -69,6 +69,7 @@ nav:
       - Graphs: guide/graphs.md
       - Using models: guide/models.md
       - Energy above the hull: guide/energy.md
+      - Relaxation and molecular dynamics: guide/simulation.md
       - Preprocessing your own data: guide/preprocessing.md
   - Datasets:
       - Overview: datasets/index.md
@@ -122,10 +123,12 @@ nav:
       - Periodicity: design/periodicity.md
       - Convex hull: design/hull.md
       - Energy estimator: design/estimator.md
+      - Relaxation and molecular dynamics: design/simulation.md
       - Classifier-free guidance: design/guidance.md
       - Loader and graph construction: design/loader.md
   - API reference:
       - torchms.data: reference/data.md
       - torchms.graph: reference/graph.md
       - torchms.models: reference/models.md
+      - torchms.simulation: reference/simulation.md
   - Development: development.md

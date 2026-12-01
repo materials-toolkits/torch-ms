@@ -500,6 +500,7 @@ class GRACE(PretrainedModel[Config]):
     """
 
     CONFIG = Config
+    ENERGY = True
 
     atomic_numbers: torch.Tensor
 

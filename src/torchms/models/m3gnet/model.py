@@ -316,6 +316,7 @@ class M3GNet(PretrainedModel[Config]):
     """
 
     CONFIG = Config
+    ENERGY = True
     GRAPH_FIELDS = ("graph", "triplets")
 
     data_mean: torch.Tensor

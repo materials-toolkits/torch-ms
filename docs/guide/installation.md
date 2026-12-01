@@ -55,6 +55,9 @@ Face. This needs `huggingface_hub`, which comes with the `hub` extra:
 
 Without it, the rest of the library works: `HDF5Dataset("file.hdf5")` reads a local file.
 
+The ASE calculator of `torchms.simulation.calculator` needs `ase`, which comes with the `ase`
+extra (`torchms[hub,ase]` for both). The native relaxation and molecular dynamics do not.
+
 ## A fixed version
 
 The commands above install the last commit of `main`. For results that can be reproduced,

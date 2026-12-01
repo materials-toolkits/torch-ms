@@ -247,6 +247,39 @@ structures. `torchms.models.layers` has the bases of distances and of angles, Di
 GemNet-T and two networks of the energy to train; `torchms.models.estimator` the estimator above. The documentation has a page for
 each model, with how it was compared with the code it comes from.
 
+## Relaxation and molecular dynamics
+
+`torchms.simulation` relaxes structures at 0 K and runs molecular dynamics with any model of
+the total energy, a whole batch at once on the GPU. The forces and the stress are the
+derivatives of the energy of the model, `estimator.forces(structures, stress=True)`.
+
+```python
+import torch
+from torchms.models import OrbV3
+from torchms.models.estimator import EnergyEstimator
+from torchms.simulation.dynamics import Bussi, Recorder, initial_state, run
+from torchms.simulation.relax import relax
+
+estimator = EnergyEstimator(OrbV3.from_pretrained(device="cuda"))
+
+# positions and cell, FIRE with the Fréchet cell filter (the steps of ASE)
+relaxed = relax(estimator, structures.to("cuda")).structures
+
+# NVT at 300 K, 600 K and 900 K, one temperature per structure
+generator = torch.Generator("cuda").manual_seed(0)
+temperature = torch.tensor([300.0, 600.0, 900.0], device="cuda")
+state = initial_state(estimator, relaxed, temperature, generator)
+recorder = Recorder()
+state = run(
+    estimator, state, Bussi(temperature, timestep=2.0), 10_000, [recorder],
+    interval=10, generator=generator,
+)
+```
+
+NVE (`VelocityVerlet`), NVT (`Langevin`, `Bussi`) and NPT (`StochasticCellRescaling`); a
+temperature can follow a schedule (`linear_ramp`). `TorchmsCalculator` gives the same
+estimator to ASE (`torchms[ase]` extra).
+
 ## Development
 
 To work on the library itself, clone the repository and let

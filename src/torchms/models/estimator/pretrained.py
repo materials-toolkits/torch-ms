@@ -166,6 +166,9 @@ class PretrainedModel(nn.Module, Generic[ConfigT]):
             directory.
         GRAPH_FIELDS: Fields of Structures the model reads, set by transform:
             "graph", and "line_graph", "triplets", "quadruplets" or "bonds".
+        ENERGY: Whether the forward of the model gives the total energy of
+            each structure in eV, from which forces and stress are derived:
+            the models EnergyEstimator takes.
         config: Configuration the model was built from.
         weights: Name of the pretrained weights loaded by from_pretrained,
             None for a model whose parameters are not pretrained.
@@ -173,6 +176,7 @@ class PretrainedModel(nn.Module, Generic[ConfigT]):
 
     CONFIG: type[ConfigT]
     GRAPH_FIELDS: tuple[str, ...] = ("graph",)
+    ENERGY: bool = False
 
     def __init__(self, config: ConfigT | None = None):
         super().__init__()

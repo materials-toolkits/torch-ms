@@ -381,6 +381,7 @@ class MatterSim(PretrainedModel[Config]):
     """
 
     CONFIG = Config
+    ENERGY = True
     GRAPH_FIELDS = ("graph", "triplets")
 
     def __init__(self, config: Config | None = None):

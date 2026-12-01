@@ -18,6 +18,10 @@ dependencies = [
 hub = [
     "huggingface-hub>=0.30.0",
 ]
+# the ASE calculator, torchms.simulation.calculator
+ase = [
+    "ase>=3.28.0",
+]
 
 [dependency-groups]
 dev = [
