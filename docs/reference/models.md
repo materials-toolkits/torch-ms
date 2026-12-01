@@ -158,6 +158,8 @@
 
 ::: torchms.models.estimator.energy
 
+::: torchms.models.estimator.forces
+
 ### Correction of the energies
 
 ::: torchms.models.estimator.calibration

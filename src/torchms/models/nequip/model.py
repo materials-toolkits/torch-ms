@@ -439,6 +439,7 @@ class NequIP(PretrainedModel[Config]):  # pylint: disable=too-many-instance-attr
     """
 
     CONFIG = Config
+    ENERGY = True
 
     atomic_numbers: torch.Tensor
 

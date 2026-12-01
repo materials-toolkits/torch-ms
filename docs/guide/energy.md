@@ -13,13 +13,17 @@ elements, and the one of OQMD is negative for the most stable phases.
 ## 2. Estimate it for any structure
 
 `EnergyEstimator` predicts the total energy of a structure with a pretrained model and compares
-it to the convex hull of LeMat-Bulk.
+it to the convex hull of LeMat-Bulk. The model is loaded first and given to the estimator:
+`from_lematerial` downloads the correction fitted for its weights, and refuses weights which
+have none (only `orb-v3-conservative-inf-mpa` has one).
 
 ```{.python notest}
 from torchms.data import load_dataset
+from torchms.models import OrbV3
 from torchms.models.estimator import EnergyEstimator
 
-estimator = EnergyEstimator.from_lematerial(device="cuda")
+model = OrbV3.from_pretrained("orb-v3-conservative-inf-mpa", device="cuda")
+estimator = EnergyEstimator.from_lematerial(model)
 print(estimator.hull_source)
 
 # a dataset: total energy in eV and energy above the hull in eV/atom
@@ -42,6 +46,12 @@ above = estimator.energy_above_hull(structures)
   [Convex hull](../design/hull.md) for the reason.
 
 `estimator(structures)` and `estimator.predict(dataset)` give the total energy alone.
+
+Another correction or another hull is read with
+`EnergyEstimator.from_files(model, correction_file=..., hull_file=...)`, which checks that the
+correction was fitted for the weights of the model. Any pretrained model of the total energy
+can be given (`MACE.from_pretrained(...)`, `NequIP.from_pretrained(...)`), without a
+correction: its energies are then not on the scale of LeMat-Bulk.
 
 ### How accurate is it
 

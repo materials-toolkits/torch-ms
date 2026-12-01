@@ -19,12 +19,14 @@ crystals, metal-organic frameworks and molecules. It provides:
 from pathlib import Path
 
 from torchms.data import parse_cif
+from torchms.models import OrbV3
 from torchms.models.estimator import EnergyEstimator
 
 # every data block of the file is a structure of the batch
 structures = parse_cif(Path("structures.cif").read_text())
 
-estimator = EnergyEstimator.from_lematerial(device="cuda")
+model = OrbV3.from_pretrained("orb-v3-conservative-inf-mpa", device="cuda")
+estimator = EnergyEstimator.from_lematerial(model)
 energy, above_hull = estimator.predict_energy_above_hull(structures)
 
 for i, (e, above) in enumerate(zip(energy, above_hull)):

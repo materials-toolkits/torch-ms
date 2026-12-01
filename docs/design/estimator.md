@@ -68,6 +68,9 @@ end.
 
 ## Other pretrained models
 
-The other pretrained models of the library are not used by `EnergyEstimator`. They are
-described in the [Models](../models/index.md) section, with how each one was compared with
-the code it comes from.
+`EnergyEstimator` takes any pretrained model of the total energy, loaded by the caller:
+`EnergyEstimator(MACE.from_pretrained("mace-mp-0-small"))`. Only
+`orb-v3-conservative-inf-mpa` has a correction of LeMat-Bulk, and `from_lematerial` refuses
+other weights; the other models give their own energies, not validated against the hull of
+LeMat-Bulk. They are described in the [Models](../models/index.md) section, with how each
+one was compared with the code it comes from.

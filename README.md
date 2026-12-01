@@ -168,10 +168,12 @@ computed without DFT:
 
 ```python
 from torchms.data import HDF5Dataset
+from torchms.models import OrbV3
 from torchms.models.estimator import EnergyEstimator
 
-# model, correction and convex hull of LeMat-Bulk, needs the "hub" extra
-estimator = EnergyEstimator.from_lematerial(device="cuda")
+model = OrbV3.from_pretrained("orb-v3-conservative-inf-mpa", device="cuda")
+# correction and convex hull of LeMat-Bulk for this model, needs the "hub" extra
+estimator = EnergyEstimator.from_lematerial(model)
 print(estimator.hull_source)
 
 # dataset: total energy in eV and energy above the hull in eV/atom
@@ -181,11 +183,15 @@ energy, above = estimator.predict_energy_above_hull(HDF5Dataset("structures.hdf5
 above = estimator.energy_above_hull(structures)
 ```
 
-`from_lematerial` downloads `energy_correction_orb.hdf5` and `hull.hdf5` from the
+The estimator does not load its model: it is given one. `from_lematerial` checks that a
+correction of LeMat-Bulk was fitted for its weights, then downloads
+`energy_correction_orb.hdf5` and `hull.hdf5` from the
 [LeMaterial dataset](https://huggingface.co/datasets/materials-toolkits/lematerial). The hull
 is the convex hull of the structures of LeMat-Bulk (`compatible_pbe`) from the Materials
 Project and Alexandria, without its structures from OQMD (see above); `estimator.hull_source`
-says so. `EnergyEstimator.from_pretrained(hull_file=...)` takes another hull.
+says so. `EnergyEstimator.from_files(model, correction_file=..., hull_file=...)` takes
+another correction and another hull; any model of the total energy (MACE, NequIP...) can be
+given, without a correction.
 
 The energy above the hull is negative for a structure estimated more stable than the hull,
 and NaN for a structure with an element absent from the hull. `estimator(structures)` and
@@ -240,6 +246,39 @@ A model does not build its graph: its class gives the transform which attaches i
 structures. `torchms.models.layers` has the bases of distances and of angles, DimeNet++,
 GemNet-T and two networks of the energy to train; `torchms.models.estimator` the estimator above. The documentation has a page for
 each model, with how it was compared with the code it comes from.
+
+## Relaxation and molecular dynamics
+
+`torchms.simulation` relaxes structures at 0 K and runs molecular dynamics with any model of
+the total energy, a whole batch at once on the GPU. The forces and the stress are the
+derivatives of the energy of the model, `estimator.forces(structures, stress=True)`.
+
+```python
+import torch
+from torchms.models import OrbV3
+from torchms.models.estimator import EnergyEstimator
+from torchms.simulation.dynamics import Bussi, Recorder, initial_state, run
+from torchms.simulation.relax import relax
+
+estimator = EnergyEstimator(OrbV3.from_pretrained(device="cuda"))
+
+# positions and cell, FIRE with the Fréchet cell filter (the steps of ASE)
+relaxed = relax(estimator, structures.to("cuda")).structures
+
+# NVT at 300 K, 600 K and 900 K, one temperature per structure
+generator = torch.Generator("cuda").manual_seed(0)
+temperature = torch.tensor([300.0, 600.0, 900.0], device="cuda")
+state = initial_state(estimator, relaxed, temperature, generator)
+recorder = Recorder()
+state = run(
+    estimator, state, Bussi(temperature, timestep=2.0), 10_000, [recorder],
+    interval=10, generator=generator,
+)
+```
+
+NVE (`VelocityVerlet`), NVT (`Langevin`, `Bussi`) and NPT (`StochasticCellRescaling`); a
+temperature can follow a schedule (`linear_ramp`). `TorchmsCalculator` gives the same
+estimator to ASE (`torchms[ase]` extra).
 
 ## Development
 

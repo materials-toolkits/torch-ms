@@ -199,8 +199,9 @@ class Diffusion(PretrainedModel[Config]):  # pylint: disable=abstract-method
     Attributes:
         GENERATION: Whether the model also generates the elements: it then
             reads what the configuration has for the generation.
-        weights: Name of the weights loaded by load_checkpoint, None before:
-            the step of the corrector is the one of these weights.
+        weights: Name of the weights loaded by load_checkpoint, None before
+            (see PretrainedModel): the step of the corrector is the one of
+            these weights.
     """
 
     CONFIG = Config
@@ -213,7 +214,6 @@ class Diffusion(PretrainedModel[Config]):  # pylint: disable=abstract-method
         self.beta_scheduler = BetaScheduler(self.config.model.schedules)
         self.sigma_scheduler = SigmaScheduler(self.config.model.schedules)
         self.crystal_family = CrystalFamily(self.config.lattice)
-        self.weights: str | None = None
 
     @property
     def num_elements(self) -> int:

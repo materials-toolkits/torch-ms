@@ -145,7 +145,7 @@ project they come from, to load its weights.
 
 ## Energy estimator
 
-`torchms.models.estimator` has `EnergyEstimator`, which corrects the energy of orb-v3 and
-compares it to a convex hull, and what the pretrained models share to load their weights.
+`torchms.models.estimator` has `EnergyEstimator`, which corrects the energy of a pretrained
+model it is given (orb-v3 for the hull of LeMat-Bulk) and compares it to a convex hull, and what the pretrained models share to load their weights.
 See [Energy above the hull](../guide/energy.md) and the
 [design note](../design/estimator.md).

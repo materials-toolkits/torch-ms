@@ -2990,6 +2990,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+ase = [
+    { name = "ase" },
+]
 hub = [
     { name = "huggingface-hub" },
 ]
@@ -3018,6 +3021,7 @@ docs = [
 
 [package.metadata]
 requires-dist = [
+    { name = "ase", marker = "extra == 'ase'", specifier = ">=3.28.0" },
     { name = "h5py", specifier = ">=3.16.0" },
     { name = "huggingface-hub", marker = "extra == 'hub'", specifier = ">=0.30.0" },
     { name = "jaxtyping", specifier = ">=0.3.7" },
@@ -3027,7 +3031,7 @@ requires-dist = [
     { name = "torch", specifier = ">=2.11.0" },
     { name = "tqdm", specifier = ">=4.67.3" },
 ]
-provides-extras = ["hub"]
+provides-extras = ["hub", "ase"]
 
 [package.metadata.requires-dev]
 dev = [

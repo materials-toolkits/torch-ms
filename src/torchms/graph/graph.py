@@ -364,6 +364,30 @@ class Graph:
             _validate=True,
         )
 
+    @classmethod
+    def without_edges(cls, num_atoms: Int[torch.Tensor, "n_struct"]) -> Graph:
+        """Graph of atoms without edges, to aggregate per-atom values to structures.
+
+        Args:
+            num_atoms: Number of atoms per structure, shape (n_struct,).
+
+        Examples:
+            >>> graph = Graph.without_edges(torch.tensor([2, 1]))
+            >>> graph.aggregate_nodes_to_structures(torch.tensor([1.0, 2.0, 5.0]))
+            tensor([3., 5.])
+            >>> graph.unpool_structures(torch.tensor([10.0, 20.0]))
+            tensor([10., 10., 20.])
+        """
+        device = num_atoms.device
+
+        return cls.from_edges(
+            None,
+            num_atoms,
+            torch.zeros((2, 0), dtype=torch.int64, device=device),
+            torch.zeros((0, 3), dtype=torch.int64, device=device),
+            edge_batch=torch.zeros(0, dtype=torch.int64, device=device),
+        )
+
     def edges_vectors(self) -> Float[torch.Tensor, "n_edges 3"]:
         """Cartesian vector of each edge in Å, from its sender to its receiver."""
         assert self.structures is not None

@@ -2,6 +2,7 @@
 models share to load their weights.
 
 * energy: EnergyEstimator, the total energy and the energy above the hull;
+* forces: the forces and the stress, derivatives of the energy of a model;
 * calibration: correction of the energies of a model, fitted on a dataset;
 * pretrained: PretrainedModel, the base class of the pretrained models;
 * config: the file config.yaml of each model;

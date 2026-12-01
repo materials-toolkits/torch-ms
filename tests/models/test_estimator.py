@@ -221,6 +221,13 @@ def float_model():
     return OrbV3().eval().requires_grad_(False)
 
 
+@pytest.fixture
+def mpa_model(float_model, monkeypatch):
+    """float_model, as if loaded with the weights orb-v3-conservative-inf-mpa."""
+    monkeypatch.setattr(float_model, "weights", "orb-v3-conservative-inf-mpa")
+    return float_model
+
+
 def test_estimator_adds_the_correction(float_model):
     structures = Structures.collate([Structures.zincblende(), Structures.diamond()])
     correction = np.zeros(128)
@@ -275,7 +282,7 @@ def test_estimator_predict(tmp_path, float_model):
     )
 
 
-def test_estimator_correction_of_another_model(tmp_path):
+def test_estimator_correction_of_another_model(tmp_path, float_model, monkeypatch):
     path = tmp_path / "correction.hdf5"
     calibration.save_correction(
         path,
@@ -284,8 +291,14 @@ def test_estimator_correction_of_another_model(tmp_path):
         model="orb-v3-conservative-inf-mpa",
     )
 
-    with pytest.raises(ValueError, match="fitted for"):
-        EnergyEstimator.from_pretrained("orb-v3-conservative-inf-omat", path)
+    with pytest.raises(ValueError, match="not for a model without pretrained weights"):
+        EnergyEstimator.from_files(float_model, path)
+
+    monkeypatch.setattr(float_model, "weights", "orb-v3-conservative-inf-omat")
+    with pytest.raises(
+        ValueError, match='fitted for "orb-v3-conservative-inf-mpa", not for "orb-v3'
+    ):
+        EnergyEstimator.from_files(float_model, path)
 
 
 def test_fit_absolute_loss_ignores_outliers():
@@ -456,8 +469,8 @@ def test_predict_energy_above_hull(tmp_path, float_model):
     assert energy.shape == (2,)
 
 
-def test_from_pretrained_loads_correction_and_hull(tmp_path, float_model, monkeypatch):
-    path, _ = hull_file(tmp_path, float_model)
+def test_from_files_loads_correction_and_hull(tmp_path, mpa_model):
+    path, _ = hull_file(tmp_path, mpa_model)
     correction = np.zeros(128)
     correction[30] = 0.25
     calibration.save_correction(
@@ -466,19 +479,13 @@ def test_from_pretrained_loads_correction_and_hull(tmp_path, float_model, monkey
         np.zeros(128, dtype=np.int64),
         model="orb-v3-conservative-inf-mpa",
     )
-    loaded = []
 
-    def from_pretrained(name, device=None):
-        loaded.append((name, device))
-        return float_model
-
-    monkeypatch.setattr(OrbV3, "from_pretrained", from_pretrained)
-
-    estimator = EnergyEstimator.from_pretrained(
-        correction_file=tmp_path / "correction.hdf5", hull_file=path
+    estimator = EnergyEstimator.from_files(
+        mpa_model, correction_file=tmp_path / "correction.hdf5", hull_file=path
     )
 
-    assert loaded == [("orb-v3-conservative-inf-mpa", None)]
+    assert estimator.model is mpa_model
+    assert "model=orb-v3-conservative-inf-mpa" in repr(estimator)
     assert estimator.hull is not None and (30, 16)[::-1] in estimator.hull.stable
     # 8 zinc atoms: the correction moves zinc 0.25 eV/atom above its reference
     above = estimator.energy_above_hull(Structures.diamond(a=5.6, element=30))
@@ -486,12 +493,12 @@ def test_from_pretrained_loads_correction_and_hull(tmp_path, float_model, monkey
 
 
 def test_from_lematerial_downloads_correction_and_hull(
-    tmp_path, float_model, monkeypatch
+    tmp_path, mpa_model, monkeypatch
 ):
     import sys
     import types
 
-    path, _ = hull_file(tmp_path, float_model)
+    path, _ = hull_file(tmp_path, mpa_model)
     calibration.save_correction(
         tmp_path / "correction.hdf5",
         np.zeros(128),
@@ -511,9 +518,8 @@ def test_from_lematerial_downloads_correction_and_hull(
     fake_hub = types.ModuleType("huggingface_hub")
     fake_hub.hf_hub_download = hf_hub_download
     monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hub)
-    monkeypatch.setattr(OrbV3, "from_pretrained", lambda name, device=None: float_model)
 
-    estimator = EnergyEstimator.from_lematerial()
+    estimator = EnergyEstimator.from_lematerial(mpa_model)
 
     assert calls == [
         ("materials-toolkits/lematerial", "energy_correction_orb.hdf5", "dataset"),
@@ -535,7 +541,7 @@ def test_from_lematerial_downloads_correction_and_hull(
         assert expected in repr(estimator)
 
     calls.clear()
-    without = EnergyEstimator.from_lematerial(hull=False)
+    without = EnergyEstimator.from_lematerial(mpa_model, hull=False)
     assert calls == [
         ("materials-toolkits/lematerial", "energy_correction_orb.hdf5", "dataset")
     ]
@@ -545,11 +551,10 @@ def test_from_lematerial_downloads_correction_and_hull(
         without.energy_above_hull(Structures.zincblende())
 
 
-def test_hull_source_of_a_file(tmp_path, float_model, monkeypatch):
+def test_hull_source_of_a_file(tmp_path, float_model):
     path, _ = hull_file(tmp_path, float_model)
-    monkeypatch.setattr(OrbV3, "from_pretrained", lambda name, device=None: float_model)
 
-    estimator = EnergyEstimator.from_pretrained(hull_file=path)
+    estimator = EnergyEstimator.from_files(float_model, hull_file=path)
     assert estimator.hull_source == f"file {path}"
 
     from torchms.data.hull import load_hull
@@ -560,3 +565,21 @@ def test_hull_source_of_a_file(tmp_path, float_model, monkeypatch):
         EnergyEstimator(float_model, hull_source="ignored without hull").hull_source
         is None
     )
+
+
+def test_from_lematerial_refuses_weights_without_correction(float_model, monkeypatch):
+    with pytest.raises(ValueError, match="model without pretrained weights.*inf-mpa"):
+        EnergyEstimator.from_lematerial(float_model)
+
+    monkeypatch.setattr(float_model, "weights", "orb-v3-conservative-inf-omat")
+    with pytest.raises(
+        ValueError, match='"orb-v3-conservative-inf-omat", there is one for: orb-v3-c'
+    ):
+        EnergyEstimator.from_lematerial(float_model)
+
+
+def test_repr_names_the_model(float_model, monkeypatch):
+    assert "model=OrbV3" in repr(EnergyEstimator(float_model))
+
+    monkeypatch.setattr(float_model, "weights", "orb-v3-conservative-inf-mpa")
+    assert "model=orb-v3-conservative-inf-mpa" in repr(EnergyEstimator(float_model))

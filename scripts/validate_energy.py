@@ -18,6 +18,7 @@ import pandas as pd
 
 from torchms.data.hdf5 import HDF5Dataset
 from torchms.data.hull import energy_above_reference, load_hull
+from torchms.models import OrbV3
 from torchms.models.estimator import EnergyEstimator
 from torchms.models.estimator.calibration import composition_matrix, load_correction
 
@@ -47,9 +48,8 @@ def main() -> None:
 
     splits = pd.read_parquet(root / "energy" / "splits.parquet")
     dataset = HDF5Dataset(root / "all.hdf5")
-    estimator = EnergyEstimator.from_pretrained(
-        str(attributes["model"]), correction_file, device=args.device
-    )
+    model = OrbV3.from_pretrained(str(attributes["model"]), device=args.device)
+    estimator = EnergyEstimator.from_files(model, correction_file)
     hull = load_hull(root / "hull.hdf5", args.num_workers)
 
     with h5py.File(root / "all.hdf5", "r") as data:
