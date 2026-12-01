@@ -58,6 +58,9 @@ Without it, the rest of the library works: `HDF5Dataset("file.hdf5")` reads a lo
 The ASE calculator of `torchms.simulation.calculator` needs `ase`, which comes with the `ase`
 extra (`torchms[hub,ase]` for both). The native relaxation and molecular dynamics do not.
 
+Without its extra, what needs one raises a `MissingExtraError` (a `ModuleNotFoundError`)
+naming the extra to install and, when there is one, the way to do without it.
+
 ## A fixed version
 
 The commands above install the last commit of `main`. For results that can be reproduced,

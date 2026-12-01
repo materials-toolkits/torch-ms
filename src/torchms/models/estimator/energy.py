@@ -12,6 +12,7 @@ from jaxtyping import Float, Int
 from torchms.data.batching import Structures
 from torchms.data.hdf5 import HDF5Dataset
 from torchms.data.hull import Hull, energy_above_reference, load_hull
+from torchms.extras import import_extra
 from torchms.graph.transforms import attached_graph
 from torchms.models.estimator.calibration import load_correction
 from torchms.models.estimator.forces import Prediction, energy_forces_stress
@@ -275,16 +276,21 @@ class EnergyEstimator:
                 "there is one for: " + ", ".join(LEMATERIAL_CORRECTIONS)
             )
 
-        from huggingface_hub import (  # pylint: disable=import-outside-toplevel
-            hf_hub_download,
+        hub = import_extra(
+            "huggingface_hub",
+            "hub",
+            "EnergyEstimator.from_lematerial, which downloads its correction "
+            "and its hull from Hugging Face,",
+            "Without it, files downloaded by other means are read with "
+            "EnergyEstimator.from_files(model, correction_file, hull_file).",
         )
 
         def fetch(filename: str) -> str:
             if revision is None:
-                return hf_hub_download(
+                return hub.hf_hub_download(
                     LEMATERIAL_REPOSITORY, filename, repo_type="dataset"
                 )
-            return hf_hub_download(
+            return hub.hf_hub_download(
                 LEMATERIAL_REPOSITORY, filename, repo_type="dataset", revision=revision
             )
 

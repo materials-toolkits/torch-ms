@@ -12,6 +12,8 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import Dataset
 
+from torchms.extras import import_extra
+
 from .batching import Structures
 
 logger = logging.getLogger(__name__)
@@ -399,11 +401,17 @@ class HDF5Dataset(Dataset):
             **kwargs: Forwarded to huggingface_hub.hf_hub_download
                 (revision, token, cache_dir, ...).
         """
-        from huggingface_hub import (  # pylint: disable=import-outside-toplevel
-            hf_hub_download,
+        hub = import_extra(
+            "huggingface_hub",
+            "hub",
+            "HDF5Dataset.from_hub, which downloads from Hugging Face,",
+            "Without it, a file downloaded by other means is read with "
+            'HDF5Dataset("file.hdf5").',
         )
 
-        hdf5_file = hf_hub_download(repo_id, filename, repo_type="dataset", **kwargs)
+        hdf5_file = hub.hf_hub_download(
+            repo_id, filename, repo_type="dataset", **kwargs
+        )
         dataset = cls(hdf5_file, transform=transform)
 
         if filter is not None:

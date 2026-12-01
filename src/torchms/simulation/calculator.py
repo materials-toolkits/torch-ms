@@ -19,11 +19,25 @@ from typing import Sequence
 
 import numpy as np
 import torch
-from ase import Atoms
-from ase.calculators.calculator import Calculator, all_changes
 
 from torchms.data.batching import Structures
+from torchms.extras import missing_extra
 from torchms.models.estimator.energy import EnergyEstimator
+
+try:
+    from ase import Atoms
+    from ase.calculators.calculator import Calculator, all_changes
+except ModuleNotFoundError as error:
+    if error.name != "ase":
+        # a dependency of ase is missing, not ase
+        raise
+    raise missing_extra(
+        "ase",
+        "ase",
+        "The ASE calculator of torchms (torchms.simulation.calculator)",
+        "The native relaxation and molecular dynamics, torchms.simulation.relax "
+        "and torchms.simulation.dynamics, do not need it.",
+    ) from error
 
 
 def structures_from_atoms(
