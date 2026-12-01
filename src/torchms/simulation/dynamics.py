@@ -378,10 +378,13 @@ class VelocityVerlet:
 
     Args:
         timestep: Time step in fs.
+        stress: Whether to compute the stress at each step, for the pressure
+            of the observables (an equation of state); it costs a little
+            more. The volume does not change.
     """
 
     timestep: float = 1.0
-    stress: bool = field(default=False, init=False)
+    stress: bool = False
 
     def step(
         self,
@@ -409,12 +412,15 @@ class Langevin:
         timestep: Time step in fs.
         friction: Friction in 1/fs: the velocities forget themselves in
             1/friction fs.
+        stress: Whether to compute the stress at each step, for the pressure
+            of the observables (an equation of state); it costs a little
+            more. The volume does not change.
     """
 
     temperature: Temperature
     timestep: float = 1.0
     friction: float = 0.01
-    stress: bool = field(default=False, init=False)
+    stress: bool = False
 
     def step(
         self,
@@ -482,12 +488,15 @@ class Bussi:
         temperature: Temperature in K, see target_temperature.
         timestep: Time step in fs.
         tau: Time of relaxation of the kinetic energy to the target, in fs.
+        stress: Whether to compute the stress at each step, for the pressure
+            of the observables (an equation of state); it costs a little
+            more. The volume does not change.
     """
 
     temperature: Temperature
     timestep: float = 1.0
     tau: float = 100.0
-    stress: bool = field(default=False, init=False)
+    stress: bool = False
 
     def step(
         self,

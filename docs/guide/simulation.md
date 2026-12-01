@@ -96,6 +96,9 @@ of N atoms counts 3N − 3 degrees of freedom.
 **Pressure.** The barostat scales the cell and the positions of each structure; the pressure
 is the one of the stress of the model and of the velocities. `compressibility` (1/GPa) and
 `tau_p` set how fast the volume moves, not its fluctuations, which are the ones of the model.
+At constant volume, `VelocityVerlet`, `Langevin` and `Bussi` compute the stress with
+`stress=True`, for the pressure of the observables: an equation of state is the mean pressure
+of NVT runs at several volumes.
 
 **Observables.** `Recorder(frames=True)` also keeps the structures of each record, which
 `HDF5Dataset.from_structures` saves. The positions of `state.positions` are not wrapped in the

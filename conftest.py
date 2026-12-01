@@ -1,7 +1,8 @@
 """Configuration of the tests, and of the examples of the documentation.
 
-`--full` also runs the tests marked full: the long tests of the diffusion
-models, which compare every recorded step of a sampling with the original.
+`--full` also runs the tests marked full, the long ones: the tests of the
+diffusion models which compare every recorded step of a sampling with the
+original, and the statistics of the barostat.
 
 `uv run poe docs-test` runs the Python blocks of the pages of docs/. A block is
 a test of its own: it runs alone, in a directory with the placeholder files
@@ -90,8 +91,8 @@ def pytest_addoption(parser):
     parser.addoption(
         "--full",
         action="store_true",
-        help="also run the long tests of the diffusion models (marked full): "
-        "every recorded step of their samplings, their chained dynamics",
+        help="also run the long tests (marked full): every recorded step of the "
+        "samplings of the diffusion models, the statistics of the barostat",
     )
 
 
@@ -100,7 +101,7 @@ def pytest_collection_modifyitems(config, items):
     if config.getoption("--full"):
         return
 
-    skip = pytest.mark.skip(reason="long test of a diffusion model: run with --full")
+    skip = pytest.mark.skip(reason="long test: run with --full")
     for item in items:
         if item.get_closest_marker("full") is not None:
             item.add_marker(skip)

@@ -83,6 +83,8 @@ Checked with a Lennard-Jones potential on supercells of argon, many structures i
 - A linear ramp of the temperature is followed.
 - NPT at 0 and 0.3 GPa in the same batch: mean pressure within 0.03 GPa of its target, the cell
   smaller at the higher pressure, its shape unchanged.
+- NPT at 60 K (`--full`): mean volume within 0.03% of the one of the exact NPT ensemble,
+  computed from the pressures of NVT runs at fixed volumes.
 
 ## Against ASE, with orb-v3
 
@@ -125,18 +127,41 @@ statistics of the last 2 ps:
 The canonical standard deviation of the temperature is 300 · sqrt(2/(3N − 3)) ≈ 33 to 37 K for
 these sizes. Both agree within the statistical error of runs this short.
 
-**NPT at 300 K and 0 GPa**, the same supercells, `tau_p` 1000 fs, compressibility 0.01/GPa,
-against ASE's `IsotropicMTKNPT` (`pdamp` 1000 fs):
+**NPT at 300 K and 0 GPa**, the same supercells (72, 72, 64 and 84 atoms), `tau_p` 1000 fs,
+compressibility 0.01/GPa, 40 ps, statistics of the last 20 ps, against ASE's
+`IsotropicMTKNPT` (`pdamp` 1000 fs). The reference is V₀, the volume of zero pressure of NVT
+runs (Bussi, `stress=True`) at five fixed volumes, without barostat:
 
-| | Volume (Å³/atom) | Volume std | Mean pressure (GPa) | Pressure std |
+| | Structure 1 | 2 | 3 | 4 |
 |---|---|---|---|---|
-| `StochasticCellRescaling` | 34.53, 18.07, 11.50, 20.87 | 0.14, 0.05, 0.06, 0.07 | −0.05, 0.36, −0.64, 0.05 | 0.13, 0.42, 0.76, 0.34 |
-| ASE `IsotropicMTKNPT` | 34.42, 18.11, 11.46, 20.88 | 0.40, 0.06, 0.07, 0.19 | 0.00, 0.01, −0.03, −0.01 | 0.42, 0.49, 0.87, 0.46 |
+| V₀ from NVT (Å³/atom) | 34.566 | 18.120 | 11.480 | 20.823 |
+| ASE `IsotropicMTKNPT`, mean volume against V₀ | −0.02% | +0.04% | +0.03% | −0.02% |
+| `StochasticCellRescaling`, mean volume against V₀ | +0.14% | +0.26% | +0.35% | +0.14% |
+| its statistical error | 0.8% | 0.14% | 0.16% | 0.5% |
+| its mean pressure (GPa) | −0.03 | −0.32 | −0.52 | −0.08 |
+| bulk modulus from the NVT runs (GPa) | 16 | 127 | 149 | 28 |
 
-The mean volumes agree within 1%. The averages are over 2 ps, two times the relaxation time of
-the barostat: too short to compare the mean pressures, whose fluctuations are of 0.1 to 0.9
-GPa, or the fluctuations of the volume. A longer run is needed to validate the barostat on a
-real model; with the Lennard-Jones potential, the mean pressure is within 0.03 GPa of the target.
+Both barostats keep the temperature (297 to 302 K) and the volume within 0.4% of V₀. Their
+mean volumes do not converge at the same rate:
+
+- The equations of MTK are deterministic, and the momentum of its barostat stays bounded: the
+  time average of the pressure is the target, to the error of the fast fluctuations only, and
+  so is the volume (0.04% here).
+- Stochastic cell rescaling adds noise to the volume. The time average of the pressure it is
+  driven by is the target up to the mean of that noise, whose standard deviation is
+  sqrt(2 k_B T τ_p / (β V t)) over a time t: 0.13 to 0.24 GPa over 20 ps here, the error of
+  the table divided by the compressibility of the structure. The deviations of the two stiff
+  structures are about two of these errors, those of the two soft ones a fraction of one:
+  20 ps cannot tell a bias of 0.3% from chance.
+
+The mean volume of the exact NPT ensemble is the reference which tells them apart:
+`test_barostat_samples_the_npt_volume` (run with `--full`, 5 min) computes it for argon at
+60 K from the pressure of NVT runs, as the mean of p(V) ∝ exp(−(F(V) + P V)/k_B T) with
+P = −dF/dV, and runs the barostat on 32 copies: their mean volume is within 0.03% of it
+(statistical error 0.07%), also with a time step of 1 fs. In a cell of 32 atoms of argon, the
+volume fluctuates by 2% and P(V) is curved: this mean is 0.6% below the volume of zero pressure.
+The barostat samples the NPT ensemble; to compare its mean volume with ASE's on a real model
+to 0.1%, the run must be about four times longer, or the structures repeated in the batch.
 
 With 4 structures, the dynamics of torchms (230 s for 2000 steps of the batch) is not faster
 than ASE structure by structure (250 s): the graph built at each step dominates. A neighbour
