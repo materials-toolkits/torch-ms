@@ -223,11 +223,11 @@ class LoaderConfig:
     reasons: list[str] = field(default_factory=list)
 
     def __str__(self) -> str:
-        place = {"gpu": "on the GPU", "ram": "in RAM", "file": "in its file"}
+        places = {"gpu": "on the GPU", "ram": "in RAM", "file": "in its file"}
         workers = f"{self.num_workers} worker" + ("s" if self.num_workers != 1 else "")
         where = "on the device" if self.graphs_on == "device" else "in the workers"
         lines = [
-            f"device {self.device}, dataset {place[self.storage]}, {workers}",
+            f"device {self.device}, dataset {places[self.storage]}, {workers}",
             f"batches of {self.batch_size}, built by {self.loader_batch_size} {where}",
         ]
 
@@ -660,6 +660,40 @@ def chain(*transforms: Transform | None) -> Transform | None:
     return apply
 
 
+def place(
+    source: HDF5Dataset | InMemoryDataset, config: LoaderConfig
+) -> HDF5Dataset | InMemoryDataset:
+    """The dataset where a configuration says it lives.
+
+    Args:
+        source: The dataset, read from its file or in memory.
+        config: Its configuration, see detect_config.
+
+    Returns:
+        The dataset read from its file, or in memory on the GPU or the CPU: a
+        dataset read from its file is then read once, a dataset in memory on
+        another device is moved. The transform is kept.
+
+    Raises:
+        ValueError: If the dataset is in memory and the configuration reads
+            it from its file.
+    """
+    if config.storage == "file":
+        if not isinstance(source, HDF5Dataset):
+            raise ValueError("a dataset in memory has no file to read")
+        return source
+
+    device = config.device if config.storage == "gpu" else torch.device("cpu")
+    if isinstance(source, HDF5Dataset):
+        return InMemoryDataset.from_hdf5(source, device).with_transform(
+            source.transform
+        )
+    if source.device() != device:
+        return source.to(device)
+
+    return source
+
+
 class AutoLoader:
     """Batches of a dataset, loaded as its configuration says.
 
@@ -709,17 +743,7 @@ class AutoLoader:
         else:
             in_workers = None
 
-        if config.storage == "file":
-            if not isinstance(source, HDF5Dataset):
-                raise ValueError("a dataset in memory has no file to read")
-            self.dataset = source.with_transform(in_workers)
-        else:
-            device = config.device if config.storage == "gpu" else torch.device("cpu")
-            if isinstance(source, HDF5Dataset):
-                source = InMemoryDataset.from_hdf5(source, device)
-            elif source.device() != device:
-                source = source.to(device)
-            self.dataset = source.with_transform(in_workers)
+        self.dataset = place(source, config).with_transform(in_workers)
 
         if config.storage == "file" or config.graphs_on == "workers":
             # datasets mixed in fixed shares are read in their own order
