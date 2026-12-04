@@ -3,6 +3,7 @@
 import math
 from dataclasses import replace
 
+import numpy as np
 import pytest
 import torch
 
@@ -23,6 +24,7 @@ from torchms.simulation.dynamics import (
     maxwell_boltzmann,
     run,
 )
+from torchms.simulation.units import BOLTZMANN, GPA
 
 
 @pytest.fixture(scope="module")
@@ -205,6 +207,92 @@ def test_barostat_holds_the_pressure(estimator):
     # the shape of the cells does not change
     lattice = state.lattice / torch.linalg.det(state.lattice)[:, None, None] ** (1 / 3)
     assert torch.allclose(lattice, lattice[0].expand_as(lattice))
+
+
+def scaled(structures: Structures, a: torch.Tensor) -> Structures:
+    """Each cell of fcc argon with its lattice constant a."""
+    return replace(structures, lattice=structures.lattice * (a / 5.27)[:, None, None])
+
+
+def nvt_pressure(estimator, a: torch.Tensor, steps: int) -> torch.Tensor:
+    """Mean pressure in GPa of argon at 60 K at each lattice constant, NVT."""
+    generator = torch.Generator().manual_seed(1)
+    state = initial_state(estimator, scaled(argon(len(a)), a), 60.0, generator)
+    recorder = Recorder()
+    run(
+        estimator,
+        state,
+        Bussi(temperature=60.0, timestep=2.0, stress=True),
+        steps,
+        [recorder],
+        interval=10,
+        generator=generator,
+    )
+    observables = recorder.observables()
+    return observables.pressure[observables.step >= steps // 3].mean(0)
+
+
+@pytest.mark.parametrize(
+    "integrator",
+    [
+        VelocityVerlet(timestep=2.0, stress=True),
+        Langevin(temperature=40.0, timestep=2.0, stress=True),
+        Bussi(temperature=40.0, timestep=2.0, stress=True),
+    ],
+)
+def test_pressure_at_constant_volume(estimator, integrator):
+    generator = torch.Generator().manual_seed(0)
+    state = initial_state(estimator, argon(2), 40.0, generator)
+    volume = state.volume()
+
+    state = run(estimator, state, integrator, 5, generator=generator)
+
+    assert torch.isfinite(state.pressure()).all()
+    assert torch.equal(state.volume(), volume)
+    # without the option, no stress
+    assert run(estimator, state, Bussi(temperature=40.0), 1).pressure().isnan().all()
+
+
+@pytest.mark.full
+@pytest.mark.timeout(900)
+def test_barostat_samples_the_npt_volume(estimator):
+    # the mean volume of the exact NPT ensemble, p(V) ∝ exp(-(F(V) + P V)/kT),
+    # from the pressure P(V) = -dF/dV of NVT runs at fixed volumes: in a cell
+    # of 32 atoms the volume fluctuates by 2% and P(V) is curved, so it is not
+    # the volume of zero pressure
+    lattice_constants = torch.linspace(5.27, 5.59, 9, dtype=torch.float64)
+    pressure = nvt_pressure(estimator, lattice_constants.repeat_interleave(4), 6000)
+    volumes = lattice_constants**3 / 4  # Å³ per atom
+    cubic = np.polyfit(volumes, pressure.reshape(9, 4).mean(1), 3)
+    grid = np.linspace(volumes[0], volumes[-1], 4001)
+    work = np.polyval(cubic, grid) * GPA * 32  # P dV of the cell, per Å³/atom
+    free_energy = -np.concatenate(
+        [[0.0], np.cumsum((work[1:] + work[:-1]) / 2 * np.diff(grid))]
+    )
+    weight = np.exp(-(free_energy - free_energy.min()) / (BOLTZMANN * 60.0))
+    assert weight[[0, -1]].max() < 0.01 * weight.max()  # the grid holds p(V)
+    expected = (grid * weight).sum() / weight.sum()
+
+    generator = torch.Generator().manual_seed(2)
+    structures = scaled(argon(32), torch.full((32,), 5.43, dtype=torch.float64))
+    state = initial_state(estimator, structures, 60.0, generator, stress=True)
+    recorder = Recorder()
+    run(
+        estimator,
+        state,
+        StochasticCellRescaling(
+            temperature=60.0, timestep=2.0, tau_p=300.0, compressibility=0.5
+        ),
+        10000,
+        [recorder],
+        interval=10,
+        generator=generator,
+    )
+
+    observables = recorder.observables()
+    volume = observables.volume[observables.step >= 2500].mean() / 32
+    # statistical error of the mean about 0.07%
+    assert abs(volume / expected - 1) < 2.5e-3
 
 
 def test_barostat_needs_periodic_structures(estimator):
