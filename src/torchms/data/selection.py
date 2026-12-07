@@ -43,25 +43,52 @@ the selection and composes them with it, as indices[local]. A node never sees
 nor composes indices, so a node deep in the pipeline is written as if it were
 given a whole dataset.
 
-The selections are kept in a JSON file, all of them in the same one, next to
-the file of the dataset by default. Each one is saved with its steps, the
-nodes which made it (see Node.routes): a selection is computed again only
-when its steps changed.
+The selections of a pipeline are kept in a JSON file of their own, next to the
+file of the dataset by default: mp-20.selections.<digest>.json, where the
+digest is a hash of the routes of the pipeline (see Node.routes, Node.digest).
+Pipelines switched between experiments have files of their own, and a
+pipeline which changes gets a new file. The file is saved with the pipeline
+and the version of its code (see Node.code): the selections are computed again
+when the code changed, a commit or a change not committed yet.
+
+A pipeline is saved to a YAML file and loaded from it (Node.save, Node.load).
+Each node is written as the import path of its class, with its settings and
+its children; a leaf is written as its name:
+
+```yaml
+myproject.nodes.MaxAtoms:
+  max_atoms: 20
+  children:
+    - torchms.data.selection.Branch:
+        children:
+          - filtered
+          - myproject.nodes.Split:
+              children: [train, val, test]
+```
+
+Loading a pipeline imports the modules it names: load trusted files only.
 """
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
+import importlib
 import json
 import os
+import subprocess
+import sys
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import torch
+import yaml
 from jaxtyping import Bool, Int
 from torch.utils.data import DataLoader
 
+from torchms.config import InvalidConfig, _build
 from torchms.data.auto import LoaderConfig, detect_config, detect_hardware, place
 from torchms.data.batching import Structures
 from torchms.data.hdf5 import HDF5Dataset
@@ -232,7 +259,6 @@ class Node(ABC):
         dataset: Dataset,
         config: LoaderConfig,
         selection: Selection,
-        cached: Mapping[str, Selection],
     ) -> dict[str, Selection]:
         """Selections named below the node, computed recursively.
 
@@ -240,19 +266,10 @@ class Node(ABC):
             dataset: The dataset given to Node.select, where config puts it.
             config: How the dataset is read.
             selection: The selection given to the node.
-            cached: Selections already computed, by name. The ones made by the
-                same steps are taken instead of being computed again.
 
         Returns:
             The selections named below the node, by name.
         """
-        below = self.routes(selection.steps)
-        if all(
-            name in cached and cached[name].steps == steps
-            for name, steps in below.items()
-        ):
-            return {name: cached[name] for name in below}
-
         masks = self.dispatch(dataset, config, selection)
 
         # the children of the node, not its structures: a few at most
@@ -264,7 +281,7 @@ class Node(ABC):
             part = Selection(
                 selection.indices[local], self.child_steps(selection.steps, index)
             )
-            results.update(child.evaluate(dataset, config, part, cached))
+            results.update(child.evaluate(dataset, config, part))
 
         return results
 
@@ -279,18 +296,18 @@ class Node(ABC):
     ) -> Selections:
         """Make the selections of the pipeline which starts at this node.
 
-        The selections are kept in a JSON file, next to the file of the
-        dataset by default (see Selections.default_file). The ones it has, made by the
-        same steps, are taken from it instead of being computed again: a node
-        whose selections are all there reads nothing, and the dataset is not
-        even loaded when they all are. The ones computed are added to it, the
-        others it has are kept.
+        The selections are kept in a JSON file of the pipeline, next to the
+        file of the dataset by default (see Selections.default_file). When it
+        has them, made by the same code (see code), they are read from it and
+        the dataset is not even loaded. Otherwise they are computed, and the
+        file is written.
 
         Args:
             dataset: The dataset given to the node. Its transform is not
                 applied to the structures given to the nodes.
-            cache: The JSON file of the selections. True for the one next to
-                the file of the dataset, False to compute without file.
+            cache: The JSON file of the selections. True for the one of the
+                pipeline next to the file of the dataset, False to compute
+                without file.
             config: How the dataset is read, see auto_loader: where it lives,
                 the size of the batches given to the nodes, their device and
                 the workers of a file. Detected by default.
@@ -306,7 +323,7 @@ class Node(ABC):
             ValueError: If two selections have the same name, if a node does
                 not give one row per child, if cache is True for a dataset
                 without its own file, or if the file of the selections is
-                the one of a dataset of another size.
+                the one of another pipeline or of a dataset of another size.
         """
         plain = dataset.with_transform(None)
         num_structures = len(plain)
@@ -314,31 +331,285 @@ class Node(ABC):
         # the names are checked before anything is computed
         routes = self.routes()
 
-        file = Selections.default_file(plain) if cache is True else cache
-        saved = Selections(num_structures, {})
+        file = Selections.default_file(plain, self.digest()) if cache is True else cache
+        code = self.code() if file is not False else {}
+
         if file is not False and os.path.exists(file):
             saved = Selections.load(file, num_structures)
+            if saved.routes() != routes:
+                raise ValueError(
+                    f"{os.fspath(file)} holds the selections of another pipeline"
+                )
 
-        if all(
-            name in saved and saved.selections[name].steps == steps
-            for name, steps in routes.items()
-        ):
-            # nothing to compute: the dataset is not loaded
-            return Selections(
-                num_structures, {name: saved.selections[name] for name in routes}
-            )
+            if saved.code == code:
+                # nothing to compute: the dataset is not loaded
+                return saved
 
         if config is None:
             config = detect_config(plain, batch_size, detect_hardware(device))
 
         root = Selection(torch.arange(num_structures, dtype=torch.int64))
-        made = self.evaluate(place(plain, config), config, root, saved.selections)
-        selections = Selections(num_structures, {name: made[name] for name in routes})
+        made = self.evaluate(place(plain, config), config, root)
 
+        try:
+            mapping = self.to_mapping()
+        except ValueError:
+            # a class defined in a function: the pipeline cannot be written
+            mapping = None
+
+        selections = Selections(
+            num_structures, {name: made[name] for name in routes}, mapping, code
+        )
         if file is not False:
-            (saved | selections).save(file)
+            selections.save(file)
 
         return selections
+
+    def digest(self) -> str:
+        """Short hash of the routes of the pipeline: its identity, in file names.
+
+        The same pipeline has the same digest, in any process; a pipeline
+        whose routes change, a node, a setting or the name of a selection, has
+        another.
+
+        Examples:
+            >>> len(Leaf("a").digest())
+            12
+        """
+        text = json.dumps(self.routes(), sort_keys=True)
+
+        return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+    def modules(self) -> set[str]:
+        """Modules of the classes of the nodes of the pipeline.
+
+        Examples:
+            >>> Branch(children=(Leaf("a"),)).modules()
+            {'torchms.data.selection'}
+        """
+        found = {type(self).__module__}
+        for child in self.children:
+            found |= child.modules()
+
+        return found
+
+    def code(self) -> dict[str, str]:
+        """Version of the code of the pipeline, by module, see version.
+
+        The modules of its nodes and this module, which computes them.
+        """
+        return {
+            name: Node.version(name) for name in sorted(self.modules() | {__name__})
+        }
+
+    @staticmethod
+    def version(module: str) -> str:
+        """Version of the code of a module.
+
+        The commit of its git repository if git tracks its file, with a hash
+        of the changes of the repository not committed yet if there are some:
+        "<commit>" or "<commit>+<hash>". A hash of its file otherwise, for a
+        script or an installed package: "file <hash>".
+
+        Args:
+            module: Name of a module, imported.
+        """
+        file = getattr(sys.modules.get(module), "__file__", None)
+        if file is None:
+            return "unknown"
+
+        directory = os.path.dirname(os.path.abspath(file))
+        outputs = []
+        for arguments in (
+            ["ls-files", "--error-unmatch", file],
+            ["rev-parse", "HEAD"],
+            ["diff", "HEAD"],
+        ):
+            try:
+                done = subprocess.run(
+                    ["git", "-C", directory, *arguments],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            except FileNotFoundError:
+                # git is not installed
+                break
+            if done.returncode != 0:
+                # not in a repository, or not tracked
+                break
+            outputs.append(done.stdout)
+
+        if len(outputs) == 3:
+            commit, changes = outputs[1].strip(), outputs[2]
+            if len(changes) == 0:
+                return commit
+
+            return f"{commit}+{hashlib.sha256(changes.encode()).hexdigest()[:12]}"
+
+        with open(file, "rb") as source:
+            return f"file {hashlib.sha256(source.read()).hexdigest()[:12]}"
+
+    @classmethod
+    def import_path(cls) -> str:
+        """The path of the class, which a pipeline is saved with.
+
+        Raises:
+            ValueError: If the class is defined in a function: it cannot be
+                imported back.
+
+        Examples:
+            >>> Branch.import_path()
+            'torchms.data.selection.Branch'
+        """
+        if "<locals>" in cls.__qualname__:
+            raise ValueError(
+                f"{cls.__qualname__} is defined in a function: a pipeline with "
+                "it cannot be saved, define it in a module"
+            )
+
+        return f"{cls.__module__}.{cls.__qualname__}"
+
+    @staticmethod
+    def plain(value: Any) -> Any:
+        """A setting of a node as YAML writes it: tuples become lists.
+
+        Examples:
+            >>> Node.plain({"elements": (1, 6), "limits": [(0, 1)]})
+            {'elements': [1, 6], 'limits': [[0, 1]]}
+        """
+        if isinstance(value, (tuple, list)):
+            return [Node.plain(item) for item in value]
+
+        if isinstance(value, Mapping):
+            return {name: Node.plain(item) for name, item in value.items()}
+
+        return value
+
+    def to_mapping(self) -> str | dict[str, Any]:
+        """The pipeline which starts at the node, as YAML writes it.
+
+        Examples:
+            >>> Branch(children=(Leaf("a"), Leaf("b"))).to_mapping()
+            {'torchms.data.selection.Branch': {'children': ['a', 'b']}}
+        """
+        settings = {
+            setting.name: Node.plain(getattr(self, setting.name))
+            for setting in dataclasses.fields(self)
+            if setting.init and setting.name != "children"
+        }
+
+        if len(self.children) > 0:
+            settings["children"] = [child.to_mapping() for child in self.children]
+
+        return {self.import_path(): settings}
+
+    @staticmethod
+    def imported(path: str, where: str) -> type[Node]:
+        """The class of a node, from its import path.
+
+        Args:
+            path: Import path of the class, "module.Class".
+            where: Where the node is in the pipeline, for the errors.
+
+        Raises:
+            InvalidConfig: If there is no such class, or if it is not a node.
+        """
+        parts = path.split(".")
+
+        # the longest importable prefix is the module, the rest the class
+        found: Any = None
+        for split in range(len(parts) - 1, 0, -1):
+            name = ".".join(parts[:split])
+            try:
+                found = importlib.import_module(name)
+            except ModuleNotFoundError as error:
+                # a module missing from the path is tried shorter, a module
+                # missing for the module itself is an error of its own
+                if error.name is not None and (
+                    name == error.name or name.startswith(f"{error.name}.")
+                ):
+                    continue
+                raise
+
+            for attribute in parts[split:]:
+                found = getattr(found, attribute, None)
+            break
+
+        if not (isinstance(found, type) and issubclass(found, Node)):
+            raise InvalidConfig(f'"{where}": {path} is not a node of a pipeline')
+
+        return found
+
+    @staticmethod
+    def from_mapping(value: Any, where: str = "pipeline") -> Node:
+        """A pipeline from what YAML reads, see to_mapping.
+
+        Args:
+            value: The name of a leaf, or a mapping from the import path of
+                the class of a node to its settings and its children.
+            where: Where the node is in the pipeline, for the errors.
+
+        Raises:
+            InvalidConfig: If a node is not written as one class and its
+                settings, if a class is not a node, or if its settings are not
+                the fields of the class.
+
+        Examples:
+            >>> mapping = {"torchms.data.selection.Branch": {"children": ["a"]}}
+            >>> Node.from_mapping(mapping)
+            Branch()
+            >>> Node.from_mapping(mapping).children
+            (Leaf(name='a'),)
+        """
+        if isinstance(value, str):
+            return Leaf(value)
+
+        if not isinstance(value, Mapping) or len(value) != 1:
+            raise InvalidConfig(
+                f'"{where}" must be the name of a leaf, or one class of node '
+                "with its settings"
+            )
+
+        ((path, settings),) = value.items()
+        cls = Node.imported(path, where)
+
+        settings = dict(settings or {})
+        written = settings.pop("children", [])
+        if not isinstance(written, list):
+            raise InvalidConfig(f'"{where}.children" must be a list')
+
+        children = tuple(
+            Node.from_mapping(child, f"{where}.children[{index}]")
+            for index, child in enumerate(written)
+        )
+
+        try:
+            node = _build(cls, settings, where)
+            return dataclasses.replace(node, children=children)
+        except (TypeError, ValueError) as error:
+            raise InvalidConfig(f'"{where}": {error}') from error
+
+    def save(self, file: str | os.PathLike) -> None:
+        """Write the pipeline which starts at the node to a YAML file.
+
+        The file is written next to it then moved: it is never left half
+        written.
+        """
+        temporary = f"{os.fspath(file)}.{os.getpid()}.tmp"
+        with open(temporary, "w", encoding="utf-8") as output:
+            yaml.safe_dump(self.to_mapping(), output, sort_keys=False)
+        os.replace(temporary, file)
+
+    @staticmethod
+    def load(file: str | os.PathLike) -> Node:
+        """Read a pipeline from a YAML file written by save.
+
+        Raises:
+            InvalidConfig: If the file is not a pipeline, see from_mapping.
+        """
+        with open(file, "r", encoding="utf-8") as source:
+            return Node.from_mapping(yaml.safe_load(source))
 
 
 @dataclass(frozen=True)
@@ -362,12 +633,14 @@ class Leaf(Node):
     def named(self, steps: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
         return {self.name: steps}
 
+    def to_mapping(self) -> str | dict[str, Any]:
+        return self.name
+
     def evaluate(
         self,
         dataset: Dataset,
         config: LoaderConfig,
         selection: Selection,
-        cached: Mapping[str, Selection],
     ) -> dict[str, Selection]:
         return {self.name: selection}
 
@@ -396,7 +669,6 @@ class Branch(Node):
         dataset: Dataset,
         config: LoaderConfig,
         selection: Selection,
-        cached: Mapping[str, Selection],
     ) -> dict[str, Selection]:
         results: dict[str, Selection] = {}
         for index, child in enumerate(self.children):
@@ -404,7 +676,7 @@ class Branch(Node):
             part = Selection(
                 selection.indices, self.child_steps(selection.steps, index)
             )
-            results.update(child.evaluate(dataset, config, part, cached))
+            results.update(child.evaluate(dataset, config, part))
 
         return results
 
@@ -431,15 +703,20 @@ class Selections:
     Attributes:
         num_structures: Number of structures of the dataset.
         selections: The selections by name.
+        pipeline: The pipeline which made them, as Node.to_mapping writes it,
+            None if it is not known or cannot be written.
+        code: Version of the code of the pipeline, see Node.code.
         FORMAT: What a file of selections says it is.
         VERSION: Version of the layout of the file.
     """
 
     num_structures: int
     selections: dict[str, Selection]
+    pipeline: str | dict[str, Any] | None = None
+    code: dict[str, str] = field(default_factory=dict)
 
     FORMAT: ClassVar[str] = "torchms-selections"
-    VERSION: ClassVar[int] = 1
+    VERSION: ClassVar[int] = 2
 
     def __getitem__(self, name: str) -> Int[torch.Tensor, "n"]:
         """Indices of the structures of a selection, in the dataset."""
@@ -452,9 +729,17 @@ class Selections:
         """Names of the selections."""
         return list(self.selections)
 
+    def routes(self) -> dict[str, tuple[str, ...]]:
+        """The steps of each selection, by name: the ones of Node.routes."""
+        return {name: selection.steps for name, selection in self.selections.items()}
+
     @staticmethod
-    def default_file(dataset: Dataset) -> str:
-        """The file of the selections of a dataset, next to its own file.
+    def default_file(dataset: Dataset, digest: str) -> str:
+        """The file of the selections of a pipeline, next to the file of a dataset.
+
+        Args:
+            dataset: The dataset, read from its own file.
+            digest: The digest of the pipeline, see Node.digest.
 
         Examples:
             >>> import tempfile
@@ -462,8 +747,9 @@ class Selections:
             >>> with tempfile.TemporaryDirectory() as directory:
             ...     file = os.path.join(directory, "mp-20.hdf5")
             ...     HDF5Dataset.from_structures(file, Structures.diamond())
-            ...     os.path.basename(Selections.default_file(HDF5Dataset(file)))
-            'mp-20.selections.json'
+            ...     dataset = HDF5Dataset(file)
+            ...     os.path.basename(Selections.default_file(dataset, "3f9a1c0b7e2d"))
+            'mp-20.selections.3f9a1c0b7e2d.json'
 
         Raises:
             ValueError: If the dataset has no file of its own: it is in
@@ -475,30 +761,9 @@ class Selections:
                 "file, have no file by default: give cache a file, or False"
             )
 
-        return os.path.splitext(dataset.hdf5_file)[0] + ".selections.json"
+        stem = os.path.splitext(dataset.hdf5_file)[0]
 
-    def __or__(self, other: Selections) -> Selections:
-        """The selections of both, the ones of other replacing the same names.
-
-        Raises:
-            ValueError: If they are the selections of datasets of different
-                sizes.
-
-        Examples:
-            >>> a = Selections(4, {"x": Selection(torch.tensor([0])),
-            ...                    "y": Selection(torch.tensor([1]))})
-            >>> b = Selections(4, {"y": Selection(torch.tensor([2, 3]))})
-            >>> merged = a | b
-            >>> merged.names(), merged["y"]
-            (['x', 'y'], tensor([2, 3]))
-        """
-        if other.num_structures != self.num_structures:
-            raise ValueError(
-                f"selections of datasets of {self.num_structures} and "
-                f"{other.num_structures} structures cannot be merged"
-            )
-
-        return Selections(self.num_structures, {**self.selections, **other.selections})
+        return f"{stem}.selections.{digest}.json"
 
     def save(self, file: str | os.PathLike) -> None:
         """Write the selections to a JSON file, replacing it.
@@ -510,6 +775,8 @@ class Selections:
             "format": self.FORMAT,
             "version": self.VERSION,
             "num_structures": self.num_structures,
+            "pipeline": self.pipeline,
+            "code": self.code,
             "selections": {
                 name: {
                     "steps": list(selection.steps),
@@ -519,7 +786,8 @@ class Selections:
             },
         }
 
-        temporary = f"{os.fspath(file)}.tmp"
+        # one per process: two processes can write the same file
+        temporary = f"{os.fspath(file)}.{os.getpid()}.tmp"
         with open(temporary, "w", encoding="utf-8") as output:
             json.dump(content, output)
         os.replace(temporary, file)
@@ -577,4 +845,6 @@ class Selections:
 
             selections[name] = Selection(indices, tuple(saved["steps"]))
 
-        return cls(size, selections)
+        return cls(
+            size, selections, content.get("pipeline"), dict(content.get("code", {}))
+        )

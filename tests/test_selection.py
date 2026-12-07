@@ -5,12 +5,18 @@ filters or splits of structures.
 """
 
 import dataclasses
+import hashlib
+import importlib.util
 import json
+import subprocess
+import sys
 from dataclasses import dataclass
 
 import pytest
 import torch
+import yaml
 
+from torchms.config import InvalidConfig
 from torchms.data import HDF5Dataset, InMemoryDataset, LoaderConfig, Structures
 from torchms.data.selection import (
     Branch,
@@ -56,6 +62,16 @@ class Parity(Node):
     def assign(self, structures):
         even = numbers(structures) % 2 == 0
         return torch.stack([even, ~even, torch.ones_like(even)])
+
+
+@dataclass(frozen=True)
+class AtLeast(Filter):
+    """Keep the numbers at least a minimum: a setting of type float."""
+
+    minimum: float
+
+    def mask(self, structures: Structures) -> torch.Tensor:
+        return numbers(structures) >= self.minimum
 
 
 @dataclass(frozen=True)
@@ -235,6 +251,23 @@ def computed_again(*args):
     raise AssertionError("computed again")
 
 
+def five():
+    """Another pipeline, which names the same selection as pipeline()."""
+    return Multiple(5, children=(Leaf("six"),))
+
+
+@pytest.fixture
+def mp20(tmp_path, structures) -> HDF5Dataset:
+    """A dataset with a file of its own, where the selections go by default."""
+    HDF5Dataset.from_structures(tmp_path / "mp-20.hdf5", structures)
+
+    return HDF5Dataset(tmp_path / "mp-20.hdf5")
+
+
+def files(directory) -> list[str]:
+    return sorted(path.name for path in directory.glob("*.selections.*.json"))
+
+
 class TestCache:
     def test_selections_are_taken_from_the_file(
         self, dataset, storage, tmp_path, monkeypatch
@@ -250,86 +283,142 @@ class TestCache:
         again = run(dataset, pipeline(), storage, file)
         assert again["six"].tolist() == [18, 24]
 
-    def test_only_the_changed_branch_is_computed_again(
-        self, dataset, storage, tmp_path, monkeypatch
-    ):
+    def test_the_file_is_next_to_the_dataset_by_default(self, tmp_path, mp20):
+        made = pipeline().select(mp20, config=config("file"))
+
+        file = Selections.default_file(mp20, pipeline().digest())
+        assert file == str(tmp_path / f"mp-20.selections.{pipeline().digest()}.json")
+        assert Selections.load(file).names() == ["even", "low", "six"]
+        assert made["six"].tolist() == [18, 24]
+
+    def test_one_file_per_pipeline(self, tmp_path, mp20, monkeypatch):
+        pipeline().select(mp20, config=config("file"))
+        five().select(mp20, config=config("file"))
+
+        assert len(files(tmp_path)) == 2
+
+        # switching back: each pipeline reads its own file
+        monkeypatch.setattr(Multiple, "assign", computed_again)
+        monkeypatch.setattr("torchms.data.selection.place", computed_again)
+
+        assert pipeline().select(mp20, config=config("file"))["six"].tolist() == [
+            18,
+            24,
+        ]
+        assert five().select(mp20, config=config("file"))["six"].tolist() == [
+            0,
+            5,
+            10,
+            15,
+            20,
+            25,
+        ]
+
+    def test_an_edited_pipeline_gets_a_new_file(self, tmp_path, mp20):
+        pipeline().select(mp20, config=config("file"))
+        before = {name: (tmp_path / name).read_text() for name in files(tmp_path)}
+
+        edited = dataclasses.replace(pipeline(), k=4)
+        assert edited.select(mp20, config=config("file"))["even"].tolist() == list(
+            range(0, N, 4)
+        )
+
+        # the file of the first pipeline is untouched
+        assert len(files(tmp_path)) == 2
+        for name, content in before.items():
+            assert (tmp_path / name).read_text() == content
+
+    def test_the_digest_is_the_identity_of_the_pipeline(self):
+        digest = pipeline().digest()
+
+        assert len(digest) == 12 and int(digest, 16) >= 0
+        assert pipeline().digest() == digest
+        assert dataclasses.replace(pipeline(), k=3).digest() != digest
+        assert Multiple(2, children=(Leaf("x"),)).digest() != (
+            Multiple(2, children=(Leaf("y"),)).digest()
+        )
+        assert Multiple(2, children=(Leaf("x"),)).digest() != (
+            Multiple(2, children=(Leaf("x"), Leaf("y"))).digest()
+        )
+
+    def test_the_file_of_another_pipeline(self, dataset, storage, tmp_path):
         file = tmp_path / "selections.json"
         run(dataset, pipeline(), storage, file)
-        calls = []
-        assign = Multiple.assign
 
-        def counted(self, structures):
-            calls.append(self.k)
-            return assign(self, structures)
+        with pytest.raises(ValueError, match="selections of another pipeline"):
+            run(dataset, five(), storage, file)
 
-        monkeypatch.setattr(Multiple, "assign", counted)
-        branch = pipeline().children[0]
-        changed = Multiple(
-            2,
-            children=(
-                Branch(
-                    children=(*branch.children, Multiple(7, children=(Leaf("seven"),)))
-                ),
-            ),
-        )
-        selections = run(dataset, changed, storage, file)
+        # the file is not changed: its own pipeline reads it
+        assert Selections.load(file).routes() == pipeline().routes()
 
-        # the root is computed for "seven", the branch of "six" is in the file
-        assert set(calls) == {2, 7}
-        assert selections["seven"].tolist() == [0, 14, 28]
-
-    def test_a_child_inserted_in_a_branch_keeps_the_others(
-        self, dataset, storage, tmp_path, monkeypatch
-    ):
-        file = tmp_path / "selections.json"
-        run(dataset, pipeline(), storage, file)
-
-        monkeypatch.setattr(Below, "assign", computed_again)
-        branch = pipeline().children[0]
-        inserted = Multiple(
-            2, children=(Branch(children=(Leaf("first"), *branch.children)),)
-        )
-        selections = run(dataset, inserted, storage, file)
-
-        assert selections["first"].tolist() == list(range(0, N, 2))
-        assert selections["six"].tolist() == [18, 24]
-
-    def test_changed_nodes_are_computed_again(self, dataset, storage, tmp_path):
-        file = tmp_path / "selections.json"
-        run(dataset, pipeline(), storage, file)
-
-        changed = Multiple(
-            2,
-            children=(
-                Branch(
-                    children=(
-                        Leaf("even"),
-                        Below(
-                            15,
-                            children=(
-                                Leaf("low"),
-                                Multiple(4, children=(Leaf("six"),)),
-                            ),
-                        ),
-                    )
-                ),
-            ),
-        )
-        selections = run(dataset, changed, storage, file)
-
-        assert selections["six"].tolist() == [16, 20, 24, 28]
-        assert Selections.load(file).selections["six"].steps[-1] == "Multiple(k=4)[0]"
-
-    def test_the_other_selections_of_the_file_are_kept(
+    def test_the_file_records_its_pipeline_and_its_code(
         self, dataset, storage, tmp_path
     ):
         file = tmp_path / "selections.json"
         run(dataset, pipeline(), storage, file)
-        five = run(dataset, Multiple(5, children=(Leaf("five"),)), storage, file)
 
-        # only the selections of the pipeline are returned, the file has them all
-        assert five.names() == ["five"]
-        assert Selections.load(file).names() == ["even", "low", "six", "five"]
+        saved = Selections.load(file)
+        assert saved.pipeline == pipeline().to_mapping()
+        assert saved.code == pipeline().code()
+        assert sorted(saved.code) == sorted({__name__, "torchms.data.selection"})
+
+    def test_a_class_defined_in_a_function_is_cached(self, dataset, storage, tmp_path):
+        @dataclass(frozen=True)
+        class Local(Multiple):
+            pass
+
+        file = tmp_path / "selections.json"
+        made = run(dataset, Local(3, children=(Leaf("a"),)), storage, file)
+
+        assert Selections.load(file).pipeline is None
+        assert Selections.load(file)["a"].tolist() == made["a"].tolist()
+
+    def test_a_change_of_the_code_computes_again(
+        self, dataset, storage, tmp_path, monkeypatch
+    ):
+        file = tmp_path / "selections.json"
+        run(dataset, pipeline(), storage, file)
+
+        # a commit, or a change not committed, of the module of Multiple
+        version = Node.version
+        monkeypatch.setattr(
+            Node,
+            "version",
+            staticmethod(
+                lambda module: "changed" if module == __name__ else version(module)
+            ),
+        )
+        monkeypatch.setattr(
+            Multiple, "mask", lambda self, structures: numbers(structures) % 4 == 0
+        )
+
+        # same routes, other code: computed again and written over
+        assert run(dataset, pipeline(), storage, file)["even"].tolist() == list(
+            range(0, N, 4)
+        )
+        assert Selections.load(file).code[__name__] == "changed"
+        assert Selections.load(file)["even"].tolist() == list(range(0, N, 4))
+
+    def test_the_version_of_a_module_in_git(self):
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+        # the commit, and a hash of the changes not committed yet if any
+        assert Node.version("torchms.data.selection").split("+")[0] == head
+
+    def test_the_version_of_a_module_out_of_git(self, tmp_path, monkeypatch):
+        source = tmp_path / "my_nodes.py"
+        source.write_text("VALUE = 1\n")
+        spec = importlib.util.spec_from_file_location("my_nodes", source)
+        module = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, "my_nodes", module)
+
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()[:12]
+        assert Node.version("my_nodes") == f"file {digest}"
+
+        source.write_text("VALUE = 2\n")
+        assert Node.version("my_nodes") != f"file {digest}"
 
     def test_a_file_of_another_dataset(self, dataset, storage, tmp_path):
         file = tmp_path / "selections.json"
@@ -338,21 +427,15 @@ class TestCache:
         with pytest.raises(ValueError, match=f"{N + 1} structures, not {N}"):
             run(dataset, pipeline(), storage, file)
 
-    def test_the_file_is_next_to_the_dataset_by_default(self, tmp_path, structures):
-        HDF5Dataset.from_structures(tmp_path / "mp-20.hdf5", structures)
-        dataset = HDF5Dataset(tmp_path / "mp-20.hdf5")
+    def test_a_file_of_the_first_version_is_refused(self, dataset, storage, tmp_path):
+        file = tmp_path / "selections.json"
+        run(dataset, pipeline(), storage, file)
+        content = json.loads(file.read_text())
+        content["version"] = 1
+        file.write_text(json.dumps(content))
 
-        made = pipeline().select(dataset, config=config("file"))
-
-        assert Selections.default_file(dataset) == str(
-            tmp_path / "mp-20.selections.json"
-        )
-        assert Selections.load(tmp_path / "mp-20.selections.json").names() == [
-            "even",
-            "low",
-            "six",
-        ]
-        assert made["six"].tolist() == [18, 24]
+        with pytest.raises(ValueError, match="version"):
+            run(dataset, pipeline(), storage, file)
 
     def test_no_file_by_default_without_a_file_of_its_own(self, dataset, storage):
         whole = dataset if storage == "ram" else dataset.subset([0, 1])
@@ -378,23 +461,12 @@ class TestSelections:
         content = json.loads(file.read_text())
         assert content["num_structures"] == N
         assert sorted(content["selections"]) == ["even", "low", "six"]
+        assert content["version"] == 2
 
         loaded = Selections.load(file, N)
         for name in made.names():
             assert torch.equal(loaded[name], made[name])
             assert loaded.selections[name].steps == made.selections[name].steps
-
-    def test_merge_replaces_the_same_names(self):
-        a = Selections(
-            4, {"x": Selection(torch.tensor([0])), "y": Selection(torch.tensor([1]))}
-        )
-        b = Selections(4, {"y": Selection(torch.tensor([2, 3]))})
-
-        assert (a | b)["y"].tolist() == [2, 3] and (a | b)["x"].tolist() == [0]
-        assert (b | a)["y"].tolist() == [1]
-
-        with pytest.raises(ValueError, match="4 and 5 structures"):
-            a | Selections(5, {})  # noqa: B018
 
     def test_a_file_of_another_dataset(self, tmp_path):
         file = tmp_path / "selections.json"
@@ -429,3 +501,105 @@ class TestSelections:
 
         with pytest.raises(ValueError, match="not a file of selections"):
             Selections.load(file)
+
+
+class TestYaml:
+    def test_a_pipeline_is_saved_and_loaded(self, tmp_path):
+        file = tmp_path / "pipeline.yaml"
+        pipeline().save(file)
+
+        loaded = Node.load(file)
+        assert loaded == pipeline()
+        assert loaded.routes() == pipeline().routes()
+
+    def test_the_layout_of_the_file(self, tmp_path):
+        file = tmp_path / "pipeline.yaml"
+        pipeline().save(file)
+
+        multiple, below = Multiple.import_path(), Below.import_path()
+        assert yaml.safe_load(file.read_text()) == {
+            multiple: {
+                "k": 2,
+                "children": [
+                    {
+                        "torchms.data.selection.Branch": {
+                            "children": [
+                                "even",
+                                {
+                                    below: {
+                                        "limit": 15,
+                                        "children": [
+                                            "low",
+                                            {multiple: {"k": 3, "children": ["six"]}},
+                                        ],
+                                    }
+                                },
+                            ]
+                        }
+                    }
+                ],
+            }
+        }
+
+    def test_a_loaded_pipeline_runs(self, dataset, storage, tmp_path):
+        file = tmp_path / "pipeline.yaml"
+        pipeline().save(file)
+
+        loaded = run(dataset, Node.load(file), storage)
+        built = run(dataset, pipeline(), storage)
+        for name in built.names():
+            assert torch.equal(loaded[name], built[name])
+
+    def test_the_settings_are_typed(self):
+        at_least = AtLeast.import_path()
+        node = Node.from_mapping({at_least: {"minimum": 3, "children": ["a"]}})
+        # an integer for a float is a float: the steps are the same
+        assert node == AtLeast(3.0, children=(Leaf("a"),))
+        assert isinstance(node.minimum, float)
+
+        with pytest.raises(InvalidConfig, match="must be int, found float"):
+            Node.from_mapping({Multiple.import_path(): {"k": 2.5}})
+        with pytest.raises(InvalidConfig, match=r"unknown fields \['j'\]"):
+            Node.from_mapping({Multiple.import_path(): {"k": 2, "j": 1}})
+        with pytest.raises(InvalidConfig, match=r"missing fields \['k'\]"):
+            Node.from_mapping({Multiple.import_path(): {}})
+
+    def test_the_place_of_an_error_is_named(self):
+        branch = {"torchms.data.selection.Branch": {"children": ["a", {"x": 1}]}}
+
+        with pytest.raises(InvalidConfig, match=r"pipeline.children\[1\]"):
+            Node.from_mapping(branch)
+
+    @pytest.mark.parametrize(
+        "value, message",
+        [
+            ({"a": 1, "b": 2}, "one class of node"),
+            (3, "one class of node"),
+            ({"torchms.data.nothing.Node": {}}, "is not a node"),
+            ({"torchms.data.selection.Nothing": {}}, "is not a node"),
+            ({"torchms.data.selection.Selections": {}}, "is not a node"),
+            ({"torchms.data.selection.Branch": {"children": "a"}}, "must be a list"),
+            ({"torchms.data.selection.Filter": {}}, "abstract"),
+            (
+                {"torchms.data.selection.Leaf": {"name": "a", "children": ["b"]}},
+                "no children",
+            ),
+        ],
+    )
+    def test_what_is_not_a_pipeline(self, value, message):
+        with pytest.raises(InvalidConfig, match=message):
+            Node.from_mapping(value)
+
+    def test_the_long_form_of_a_leaf(self):
+        leaf = {"torchms.data.selection.Leaf": {"name": "a"}}
+
+        assert Node.from_mapping(leaf) == Leaf("a")
+
+    def test_a_class_defined_in_a_function_is_not_saved(self, tmp_path):
+        @dataclass(frozen=True)
+        class Local(Filter):
+            def mask(self, structures):
+                return numbers(structures) > 0
+
+        with pytest.raises(ValueError, match="defined in a function"):
+            Local(children=(Leaf("a"),)).save(tmp_path / "pipeline.yaml")
