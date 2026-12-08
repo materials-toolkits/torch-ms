@@ -14,6 +14,8 @@ The nodes of this module are:
 
 * Filter: one child, the structures which pass a condition (mask);
 * Branch: the whole selection to every child, without reading it;
+* Split: a random part of the selection to each child, in given fractions,
+  without reading it: training, validation and test sets for instance;
 * Leaf: no child, names the selection given to it, which Node.select returns.
 
 A new behaviour is a subclass of Node or of Filter, with its own assign.
@@ -22,11 +24,11 @@ A new behaviour is a subclass of Node or of Filter, with its own assign.
 pipeline = SomeFilter(children=(
     Branch(children=(
         Leaf("filtered"),
-        SomeSplit(children=(Leaf("train"), Leaf("val"), Leaf("test"))),
+        Split((0.8, 0.1, 0.1), children=(Leaf("train"), Leaf("val"), Leaf("test"))),
     )),
 ))
 
-# kept in mp-20.selections.json, next to mp-20.hdf5
+# kept in mp-20.selections.<digest>.json, next to mp-20.hdf5
 selections = pipeline.select(HDF5Dataset("mp-20.hdf5"))
 selections["train"]  # indices of structures of the dataset
 ```
@@ -62,7 +64,9 @@ myproject.nodes.MaxAtoms:
     - torchms.data.selection.Branch:
         children:
           - filtered
-          - myproject.nodes.Split:
+          - torchms.data.selection.Split:
+              fractions: [0.8, 0.1, 0.1]
+              seed: 0
               children: [train, val, test]
 ```
 
@@ -93,6 +97,7 @@ from torchms.data.auto import LoaderConfig, detect_config, detect_hardware, plac
 from torchms.data.batching import Structures
 from torchms.data.hdf5 import HDF5Dataset
 from torchms.data.memory import InMemoryDataset
+from torchms.data.split import split_indices
 
 Dataset = HDF5Dataset | InMemoryDataset
 
@@ -675,6 +680,60 @@ class Branch(Node):
             # the same indices, not copied
             part = Selection(
                 selection.indices, self.child_steps(selection.steps, index)
+            )
+            results.update(child.evaluate(dataset, config, part))
+
+        return results
+
+
+@dataclass(frozen=True)
+class Split(Node):
+    """Cut the selection at random in parts of given fractions, one per child.
+
+    The structures are not read: the parts depend only on the number of
+    structures of the selection, the fractions and the seed, see
+    split_indices. Every structure of the selection goes to one child and
+    only one; the last child takes what the rounding of the others leaves.
+
+    Attributes:
+        fractions: Share of the selection given to each child, in their
+            order: positive numbers which sum to 1.
+        seed: Seed of the random order of the structures.
+
+    Examples:
+        >>> split = Split((0.8, 0.2), children=(Leaf("train"), Leaf("test")))
+        >>> split.routes()["test"]
+        ('Split(fractions=(0.8, 0.2), seed=0)[1]',)
+    """
+
+    fractions: tuple[float, ...]
+    seed: int = 0
+
+    def __post_init__(self):
+        # checks the fractions, on a selection without structures
+        split_indices(0, self.fractions, self.seed)
+
+        # a split is built without its children when it is loaded, see
+        # Node.from_mapping, and given them after
+        if self.children and len(self.children) != len(self.fractions):
+            raise ValueError(
+                f"a split of {len(self.fractions)} fractions must have "
+                f"{len(self.fractions)} children, not {len(self.children)}"
+            )
+
+    def evaluate(
+        self,
+        dataset: Dataset,
+        config: LoaderConfig,
+        selection: Selection,
+    ) -> dict[str, Selection]:
+        # positions in the selection, in ascending order
+        parts = split_indices(len(selection), self.fractions, self.seed)
+
+        results: dict[str, Selection] = {}
+        for index, (child, local) in enumerate(zip(self.children, parts)):
+            part = Selection(
+                selection.indices[local], self.child_steps(selection.steps, index)
             )
             results.update(child.evaluate(dataset, config, part))
 

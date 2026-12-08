@@ -25,7 +25,9 @@ from torchms.data.selection import (
     Node,
     Selection,
     Selections,
+    Split,
 )
+from torchms.data.split import split_indices
 
 N = 30
 
@@ -603,3 +605,81 @@ class TestYaml:
 
         with pytest.raises(ValueError, match="defined in a function"):
             Local(children=(Leaf("a"),)).save(tmp_path / "pipeline.yaml")
+
+
+def train_val_test(fractions=(0.8, 0.1, 0.1), seed=0):
+    return Split(fractions, seed, children=(Leaf("train"), Leaf("val"), Leaf("test")))
+
+
+class TestSplit:
+    def test_every_structure_in_one_part(self, dataset, storage):
+        selections = run(dataset, train_val_test(), storage)
+
+        sizes = [len(selections[name]) for name in ("train", "val", "test")]
+        assert sizes == [24, 3, 3]
+
+        together = torch.cat([selections[name] for name in selections.names()])
+        assert sorted(together.tolist()) == list(range(N))
+
+    def test_the_split_of_split_indices(self, dataset, storage):
+        selections = run(dataset, train_val_test(), storage)
+
+        for name, part in zip(
+            ("train", "val", "test"), split_indices(N, [0.8, 0.1, 0.1], seed=0)
+        ):
+            assert torch.equal(selections[name], part)
+
+    def test_the_structures_are_not_read(self, dataset, storage, monkeypatch):
+        monkeypatch.setattr(Node, "dispatch", computed_again)
+
+        assert len(run(dataset, train_val_test(), storage)["train"]) == 24
+
+    def test_a_split_of_a_selection(self, dataset, storage):
+        root = Multiple(3, children=(train_val_test((0.5, 0.3, 0.2)),))
+        selections = run(dataset, root, storage)
+
+        # the 10 multiples of 3 are split, as split_indices splits 10 positions
+        multiples = torch.arange(0, N, 3)
+        for name, local in zip(
+            ("train", "val", "test"), split_indices(10, [0.5, 0.3, 0.2], seed=0)
+        ):
+            assert selections[name].tolist() == multiples[local].tolist()
+
+    def test_the_seed(self, dataset, storage):
+        first = run(dataset, train_val_test(seed=0), storage)
+        second = run(dataset, train_val_test(seed=1), storage)
+
+        assert not torch.equal(first["test"], second["test"])
+        assert train_val_test(seed=0).digest() != train_val_test(seed=1).digest()
+
+    @pytest.mark.parametrize(
+        "fractions, message",
+        [((0.5, 0.5), "must have 2 children, not 3"), ((0.5, 0.4, 0.2), "sum to 1")],
+    )
+    def test_wrong_fractions(self, fractions, message):
+        with pytest.raises(ValueError, match=message):
+            train_val_test(fractions)
+
+    def test_saved_and_loaded(self, tmp_path):
+        file = tmp_path / "pipeline.yaml"
+        train_val_test(seed=3).save(file)
+
+        assert yaml.safe_load(file.read_text()) == {
+            "torchms.data.selection.Split": {
+                "fractions": [0.8, 0.1, 0.1],
+                "seed": 3,
+                "children": ["train", "val", "test"],
+            }
+        }
+        assert Node.load(file) == train_val_test(seed=3)
+
+    def test_a_loaded_split_is_checked(self):
+        value = {
+            "torchms.data.selection.Split": {
+                "fractions": [0.5, 0.5],
+                "children": ["train", "val", "test"],
+            }
+        }
+
+        with pytest.raises(InvalidConfig, match="2 children, not 3"):
+            Node.from_mapping(value)
