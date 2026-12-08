@@ -27,7 +27,6 @@ from torchms.data.selection import (
     Selections,
     Split,
 )
-from torchms.data.split import split_indices
 
 N = 30
 
@@ -280,7 +279,7 @@ class TestCache:
         monkeypatch.setattr(Multiple, "assign", computed_again)
         monkeypatch.setattr(Below, "assign", computed_again)
         # the dataset is not even loaded
-        monkeypatch.setattr("torchms.data.selection.place", computed_again)
+        monkeypatch.setattr("torchms.data.selection.node.place", computed_again)
 
         again = run(dataset, pipeline(), storage, file)
         assert again["six"].tolist() == [18, 24]
@@ -301,7 +300,7 @@ class TestCache:
 
         # switching back: each pipeline reads its own file
         monkeypatch.setattr(Multiple, "assign", computed_again)
-        monkeypatch.setattr("torchms.data.selection.place", computed_again)
+        monkeypatch.setattr("torchms.data.selection.node.place", computed_again)
 
         assert pipeline().select(mp20, config=config("file"))["six"].tolist() == [
             18,
@@ -362,7 +361,7 @@ class TestCache:
         saved = Selections.load(file)
         assert saved.pipeline == pipeline().to_mapping()
         assert saved.code == pipeline().code()
-        assert sorted(saved.code) == sorted({__name__, "torchms.data.selection"})
+        assert sorted(saved.code) == sorted({__name__, "torchms.data.selection.node"})
 
     def test_a_class_defined_in_a_function_is_cached(self, dataset, storage, tmp_path):
         @dataclass(frozen=True)
@@ -407,7 +406,7 @@ class TestCache:
         ).stdout.strip()
 
         # the commit, and a hash of the changes not committed yet if any
-        assert Node.version("torchms.data.selection").split("+")[0] == head
+        assert Node.version("torchms.data.selection.node").split("+")[0] == head
 
     def test_the_version_of_a_module_out_of_git(self, tmp_path, monkeypatch):
         source = tmp_path / "my_nodes.py"
@@ -524,7 +523,7 @@ class TestYaml:
                 "k": 2,
                 "children": [
                     {
-                        "torchms.data.selection.Branch": {
+                        "torchms.data.selection.node.Branch": {
                             "children": [
                                 "even",
                                 {
@@ -621,12 +620,23 @@ class TestSplit:
         together = torch.cat([selections[name] for name in selections.names()])
         assert sorted(together.tolist()) == list(range(N))
 
-    def test_the_split_of_split_indices(self, dataset, storage):
+    @pytest.mark.parametrize(
+        "fractions", [(0.8, 0.1, 0.1), (0.5, 0.5), (1.0,), (0.3, 0.3, 0.3, 0.1)]
+    )
+    @pytest.mark.parametrize("n", [0, 1, 10, 37, 1000])
+    def test_the_parts(self, n, fractions):
+        parts = Split(fractions, seed=3).parts(n)
+
+        assert len(parts) == len(fractions)
+        assert torch.cat(parts).sort().values.tolist() == list(range(n))
+        for part, fraction in zip(parts, fractions):
+            assert abs(len(part) - fraction * n) <= 1
+            assert (part[1:] > part[:-1]).all() and part.dtype == torch.int64
+
+    def test_the_parts_of_the_selection(self, dataset, storage):
         selections = run(dataset, train_val_test(), storage)
 
-        for name, part in zip(
-            ("train", "val", "test"), split_indices(N, [0.8, 0.1, 0.1], seed=0)
-        ):
+        for name, part in zip(("train", "val", "test"), train_val_test().parts(N)):
             assert torch.equal(selections[name], part)
 
     def test_the_structures_are_not_read(self, dataset, storage, monkeypatch):
@@ -638,11 +648,10 @@ class TestSplit:
         root = Multiple(3, children=(train_val_test((0.5, 0.3, 0.2)),))
         selections = run(dataset, root, storage)
 
-        # the 10 multiples of 3 are split, as split_indices splits 10 positions
+        # the 10 multiples of 3 are split, as 10 positions are
         multiples = torch.arange(0, N, 3)
-        for name, local in zip(
-            ("train", "val", "test"), split_indices(10, [0.5, 0.3, 0.2], seed=0)
-        ):
+        parts = Split((0.5, 0.3, 0.2)).parts(10)
+        for name, local in zip(("train", "val", "test"), parts):
             assert selections[name].tolist() == multiples[local].tolist()
 
     def test_the_seed(self, dataset, storage):
@@ -652,20 +661,36 @@ class TestSplit:
         assert not torch.equal(first["test"], second["test"])
         assert train_val_test(seed=0).digest() != train_val_test(seed=1).digest()
 
+        again = run(dataset, train_val_test(seed=0), storage)
+        assert torch.equal(first["test"], again["test"])
+
+        # drawn at random, not the first half
+        assert Split((0.5, 0.5), seed=1).parts(100)[0].tolist() != list(range(50))
+
     @pytest.mark.parametrize(
         "fractions, message",
-        [((0.5, 0.5), "must have 2 children, not 3"), ((0.5, 0.4, 0.2), "sum to 1")],
+        [
+            ((), "positive"),
+            ((1.5, -0.5), "positive"),
+            ((1.0, 0.0), "positive"),
+            ((0.5, 0.4), "sum to 1"),
+            ((0.7, 0.7), "sum to 1"),
+        ],
     )
     def test_wrong_fractions(self, fractions, message):
         with pytest.raises(ValueError, match=message):
-            train_val_test(fractions)
+            Split(fractions)
+
+    def test_one_child_per_fraction(self):
+        with pytest.raises(ValueError, match="must have 2 children, not 3"):
+            train_val_test((0.5, 0.5))
 
     def test_saved_and_loaded(self, tmp_path):
         file = tmp_path / "pipeline.yaml"
         train_val_test(seed=3).save(file)
 
         assert yaml.safe_load(file.read_text()) == {
-            "torchms.data.selection.Split": {
+            "torchms.data.selection.split.Split": {
                 "fractions": [0.8, 0.1, 0.1],
                 "seed": 3,
                 "children": ["train", "val", "test"],

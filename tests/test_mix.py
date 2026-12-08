@@ -13,9 +13,9 @@ from torchms.data import (
     Structures,
     auto_loader,
     mix,
-    random_split,
 )
 from torchms.data import auto
+from torchms.data.selection import Leaf, Split
 from torchms.graph.transforms import AddRadiusGraph
 
 
@@ -238,7 +238,10 @@ class TestAutoLoader:
 
     def test_filter_split_then_mix(self, files, crystals):
         """Half of the crystals, half of the molecules, one crystal for three molecules."""
-        molecules, _ = random_split(HDF5Dataset(files[1]), [0.5, 0.5], seed=0)
+        all_molecules = HDF5Dataset(files[1])
+        split = Split((0.5, 0.5), children=(Leaf("half"), Leaf("rest")))
+        half = split.select(all_molecules, cache=False, device="cpu")["half"]
+        molecules = all_molecules.subset(half)
 
         loader = auto_loader(
             [files[0], molecules],

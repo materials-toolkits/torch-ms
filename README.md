@@ -61,10 +61,12 @@ A dataset is filtered when it is loaded, split at random from a seed, and mixed 
 fixed shares per batch:
 
 ```python
-from torchms.data import Filter, auto_loader, load_dataset, random_split
+from torchms.data import Filter, auto_loader, load_dataset
+from torchms.data.selection import Leaf, Split
 
 qm9 = load_dataset("qm9", filter=Filter(equal={"uncharacterized": 0}))
-train, val, test = random_split(qm9, [0.8, 0.1, 0.1], seed=0)
+split = Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test")))
+train = qm9.subset(split.select(qm9, cache="qm9.selections.json")["train"])
 
 # 64 crystals and 64 molecules in every batch
 loader = auto_loader(["mp-20/train", train], batch_size=128, counts=[64, 64], shuffle=True)

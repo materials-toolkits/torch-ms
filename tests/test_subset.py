@@ -1,8 +1,7 @@
-"""Subsets, filters and splits of datasets."""
+"""Subsets and filters of datasets, and a split of what a filter kept."""
 
 import dataclasses
 
-import numpy as np
 import pytest
 import torch
 from torch.utils.data import DataLoader
@@ -13,12 +12,9 @@ from torchms.data import (
     InMemoryDataset,
     Structures,
     auto_loader,
-    load_split,
-    random_split,
-    save_split,
-    split_indices,
 )
 from torchms.data.auto import dataset_size
+from torchms.data.selection import Leaf, Split
 
 N = 40
 
@@ -291,13 +287,18 @@ class TestSameEverywhere:
         dataset = stored(hdf5, storage)
 
         subset = dataset.subset([5, 1, 30])
-        parts = random_split(dataset.filter(Filter(periodic=True)), [0.6, 0.4], seed=1)
-        expected = random_split(hdf5.filter(Filter(periodic=True)), [0.6, 0.4], seed=1)
-
         assert place(subset) == place(dataset) and numbers(subset[:]) == [5, 1, 30]
-        for part, same in zip(parts, expected):
+
+        # a split of what a filter kept: indices of the filtered dataset
+        kept = dataset.filter(Filter(periodic=True))
+        expected = hdf5.filter(Filter(periodic=True))
+        split = Split((0.6, 0.4), seed=1, children=(Leaf("a"), Leaf("b")))
+        selections = split.select(expected, cache=False, device="cpu")
+
+        for name in selections.names():
+            part = kept.subset(selections[name])
             assert place(part) == place(dataset)
-            assert numbers(part[:]) == numbers(same[:])
+            assert numbers(part[:]) == numbers(expected.subset(selections[name])[:])
 
     @pytest.mark.parametrize("storage", STORAGES)
     def test_auto_loader(self, hdf5, storage):
@@ -315,80 +316,3 @@ class TestSameEverywhere:
         assert all(batch.device().type == device for batch in batches)
         # the dataset given is not moved by the loader either
         assert place(dataset) == place(stored(hdf5, storage))
-
-
-class TestSplit:
-    @pytest.mark.parametrize(
-        "fractions", [[0.8, 0.1, 0.1], [0.5, 0.5], [1.0], [0.3] * 3 + [0.1]]
-    )
-    @pytest.mark.parametrize("n", [1, 10, 37, 1000])
-    def test_every_structure_in_one_part(self, n, fractions):
-        parts = split_indices(n, fractions, seed=3)
-
-        assert len(parts) == len(fractions)
-        assert torch.cat(parts).sort().values.tolist() == list(range(n))
-        for part, fraction in zip(parts, fractions):
-            assert abs(len(part) - fraction * n) <= 1
-            assert (part[1:] > part[:-1]).all()
-
-    def test_seed(self):
-        first = split_indices(100, [0.5, 0.5], seed=1)
-        again = split_indices(100, [0.5, 0.5], seed=1)
-        other = split_indices(100, [0.5, 0.5], seed=2)
-
-        assert torch.equal(first[0], again[0])
-        assert not torch.equal(first[0], other[0])
-        # drawn at random, not the first half
-        assert first[0].tolist() != list(range(50))
-
-    @pytest.mark.parametrize(
-        "fractions", [[], [0.5, 0.4], [0.7, 0.7], [1.5, -0.5], [1.0, 0.0]]
-    )
-    def test_invalid_fractions(self, fractions):
-        with pytest.raises(ValueError, match="fractions"):
-            split_indices(10, fractions)
-
-    def test_random_split(self, dataset):
-        train, val, test = random_split(dataset, [0.7, 0.2, 0.1], seed=0)
-
-        assert [len(train), len(val), len(test)] == [28, 8, 4]
-        assert type(train) is type(dataset)
-        seen = numbers(train[:]) + numbers(val[:]) + numbers(test[:])
-        assert sorted(seen) == list(range(N))
-
-        again = random_split(dataset, [0.7, 0.2, 0.1], seed=0)
-        assert numbers(again[1][:]) == numbers(val[:])
-
-    def test_split_of_what_a_filter_kept(self, dataset):
-        molecules = dataset.filter(Filter(periodic=False))
-        train, test = random_split(molecules, [0.5, 0.5])
-
-        assert len(train) + len(test) == len(molecules) == 14
-        assert not train[:].pbc.any() and not test[:].pbc.any()
-
-    def test_save_and_load(self, tmp_path, dataset):
-        train, test = split_indices(len(dataset), [0.75, 0.25], seed=4)
-        file = tmp_path / "split.npz"
-        save_split(file, {"train": train, "test": test}, dataset)
-
-        parts = load_split(file, dataset)
-
-        assert list(parts) == ["train", "test"]
-        assert torch.equal(parts["train"], train) and torch.equal(parts["test"], test)
-        assert parts["train"].dtype == torch.int64
-        assert numbers(dataset.subset(parts["test"])[:]) == test.tolist()
-        # readable without torchms
-        assert np.load(file)["test"].tolist() == test.tolist()
-
-    def test_split_of_another_dataset(self, tmp_path, dataset):
-        file = tmp_path / "split.npz"
-        save_split(file, {"train": [0, 1], "test": [2]}, 3)
-
-        assert load_split(file)["test"].tolist() == [2]
-        with pytest.raises(ValueError, match="3 structures, not 40"):
-            load_split(file, dataset)
-
-        # saved without the size of its dataset: the indices are checked
-        save_split(file, {"train": [0, 50]})
-        with pytest.raises(ValueError, match="indices"):
-            load_split(file, dataset)

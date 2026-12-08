@@ -6,14 +6,17 @@ file is downloaded on the first call and cached by `huggingface_hub`.
 From a name to the batches of a training, in the order of this page:
 
 ```{.python notest}
-from torchms.data import Filter, auto_loader, load_dataset, random_split
+from torchms.data import Filter, auto_loader, load_dataset
+from torchms.data.selection import Leaf, Split
 from torchms.graph.transforms import AddRadiusGraph
 
 # 1. load a dataset, 2. keep the structures you want: here without the failed calculations
 dataset = load_dataset("lematerial/unique", filter=Filter(maximum={"total_energy": 0.0}))
 
-# 3. split it
-train, val, test = random_split(dataset, [0.8, 0.1, 0.1], seed=0)
+# 3. split it, the indices of the parts kept in a file
+split = Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test")))
+selections = split.select(dataset, cache="lematerial.selections.json")
+train = dataset.subset(selections["train"])
 
 # 4. batches of 128 crystals with their graph, on the GPU
 loader = auto_loader(train, batch_size=128, transform=AddRadiusGraph(5.0), shuffle=True)
@@ -32,7 +35,7 @@ on a desktop with an RTX 4060; the training set is then 3.9 million structures h
 | Choose a dataset | its name, `"mp-20/train"` | [Names and splits](#names-and-splits) |
 | Load it | `load_dataset`, `HDF5Dataset` | [Loading a dataset](#loading-a-dataset) |
 | Keep some structures | `Filter` | [Filtering a dataset](#filtering-a-dataset) |
-| Make a training, a validation and a test set | `random_split` | [Splitting a dataset](#splitting-a-dataset) |
+| Make a training, a validation and a test set | `Split` | [Splitting a dataset](#splitting-a-dataset) |
 | Get batches for a training | `auto_loader` | [Training: `auto_loader`](#training-auto_loader) |
 | Train on several datasets | a list of sources, `counts` | [Several datasets](#several-datasets-crystals-and-molecules-together) |
 
@@ -61,7 +64,7 @@ Filtering and splitting are optional: a name can go straight to `auto_loader`.
 - Names are not case sensitive and `_` is accepted for `-`. An unknown name or split raises a
   `KeyError` listing the valid ones.
 - The splits of a dataset are the ones of its source. A dataset with only `all` has none: make
-  yours with [`random_split`](#splitting-a-dataset).
+  yours with [`Split`](#splitting-a-dataset).
 - ZINC20 in 3D and the MOFs of the Cambridge Structural Database are not published: see
   [Datasets to build yourself](../datasets/local.md).
 
@@ -166,37 +169,42 @@ The filter to start from for each dataset is in
 
 ## Splitting a dataset
 
-`random_split` cuts a dataset at random in parts of the sizes given:
+A split is a pipeline of selections (`torchms.data.selection`): a `Split` node cuts the
+dataset at random in parts of the fractions given, and each `Leaf` names a part. `select`
+gives the indices of each part, by name:
 
 ```{.python notest}
-from torchms.data import Filter, load_dataset, random_split
+from torchms.data import Filter, load_dataset
+from torchms.data.selection import Leaf, Split
 
 dataset = load_dataset("qm9", filter=Filter(equal={"uncharacterized": 0}))
-train, val, test = random_split(dataset, [0.8, 0.1, 0.1], seed=0)
+
+split = Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test")))
+selections = split.select(dataset, cache="qm9.selections.json")
+
+train = dataset.subset(selections["train"])
+val = dataset.subset(selections["val"])
 ```
 
 - Every structure is in one part and only one.
-- The same seed gives the same split.
-- Filter first, then split: the split is made on what the filter kept.
+- The same seed gives the same split, with the same version of PyTorch.
+- Filter first, then split: the indices are positions in the dataset given to `select`, here
+  the molecules the filter kept.
 - Each part is a dataset: it is read and given to `auto_loader` like any other.
 
 ### Keeping a split
 
-The same seed gives the same split with the same version of PyTorch. To keep a split for good,
-or to share it, save its indices:
+`select` keeps the selections in a JSON file: the indices of each part, the pipeline which
+made them and the version of its code. The next call reads them from the file and computes
+nothing; they are computed again when the code of the pipeline changed.
 
-```{.python notest}
-from torchms.data import load_split, save_split, split_indices
-
-train, val, test = split_indices(len(dataset), [0.8, 0.1, 0.1], seed=0)
-save_split("qm9_split.npz", {"train": train, "val": val, "test": test}, dataset)
-
-parts = load_split("qm9_split.npz", dataset)     # a dictionary of indices
-train = dataset.subset(parts["train"])
-```
-
-The file is a NumPy `.npz` with an array of indices per part. It records the number of
-structures of the dataset, and `load_split` raises an error for a dataset of another size.
+- A dataset read whole from its file has a file of selections by default, next to it:
+  `mp-20.selections.<digest>.json`, where the digest is a hash of the pipeline. Another
+  pipeline, another seed for instance, has its own file.
+- A dataset filtered when loaded, or held in memory, is given its file with `cache=`.
+  `cache=False` keeps nothing.
+- The file records the number of structures of the dataset: `select` raises an error for a
+  dataset of another size, or for a file made by another pipeline.
 
 !!! note "A split saved after a filter"
     The indices are positions in the dataset which was split. A split saved after a filter

@@ -34,7 +34,6 @@ from torchms.data import (
     auto_loader,
     load_dataset,
     parse_cif,
-    random_split,
 )
 from torchms.data.augmentation import Compose
 from torchms.graph.cutoff import cutoff
@@ -61,7 +60,6 @@ DOCS_GLOBALS = {
     "Filter": Filter,
     "load_dataset": load_dataset,
     "auto_loader": auto_loader,
-    "random_split": random_split,
     "parse_cif": parse_cif,
     "Compose": Compose,
     "AddRadiusGraph": AddRadiusGraph,

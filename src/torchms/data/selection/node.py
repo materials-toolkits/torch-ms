@@ -1,76 +1,6 @@
-"""Named selections of the structures of a dataset, made by a pipeline of nodes.
+"""Nodes of a pipeline: Node, their base, and Leaf, Branch and Filter.
 
-A selection is a set of structures of a dataset: the indices of its structures,
-in ascending order. A pipeline makes several named selections in one call.
-
-A pipeline is made of nodes, each one a step of the selections below it: a
-node is given a selection and gives each of its children a part of it. Its
-method assign says which children each structure goes to, as one mask per
-child; a structure can go to several children or to none. A node reads its
-selection batch by batch with a DataLoader, and assign is given the
-structures of each batch.
-
-The nodes of this module are:
-
-* Filter: one child, the structures which pass a condition (mask);
-* Branch: the whole selection to every child, without reading it;
-* Split: a random part of the selection to each child, in given fractions,
-  without reading it: training, validation and test sets for instance;
-* Leaf: no child, names the selection given to it, which Node.select returns.
-
-A new behaviour is a subclass of Node or of Filter, with its own assign.
-
-```python
-pipeline = SomeFilter(children=(
-    Branch(children=(
-        Leaf("filtered"),
-        Split((0.8, 0.1, 0.1), children=(Leaf("train"), Leaf("val"), Leaf("test"))),
-    )),
-))
-
-# kept in mp-20.selections.<digest>.json, next to mp-20.hdf5
-selections = pipeline.select(HDF5Dataset("mp-20.hdf5"))
-selections["train"]  # indices of structures of the dataset
-```
-
-The pipeline is computed node by node: a node goes through all the structures
-of its selection before its children are computed. The structures are read as
-auto_loader reads them (see LoaderConfig): the dataset is put once on the GPU
-or in RAM if it fits there, read from its file by workers otherwise.
-
-Composition of indices: every selection holds positions in the dataset given
-to Node.select. assign only gives masks, one column per structure of the
-selection of the node in its order; Node.evaluate turns them into positions in
-the selection and composes them with it, as indices[local]. A node never sees
-nor composes indices, so a node deep in the pipeline is written as if it were
-given a whole dataset.
-
-The selections of a pipeline are kept in a JSON file of their own, next to the
-file of the dataset by default: mp-20.selections.<digest>.json, where the
-digest is a hash of the routes of the pipeline (see Node.routes, Node.digest).
-Pipelines switched between experiments have files of their own, and a
-pipeline which changes gets a new file. The file is saved with the pipeline
-and the version of its code (see Node.code): the selections are computed again
-when the code changed, a commit or a change not committed yet.
-
-A pipeline is saved to a YAML file and loaded from it (Node.save, Node.load).
-Each node is written as the import path of its class, with its settings and
-its children; a leaf is written as its name:
-
-```yaml
-myproject.nodes.MaxAtoms:
-  max_atoms: 20
-  children:
-    - torchms.data.selection.Branch:
-        children:
-          - filtered
-          - torchms.data.selection.Split:
-              fractions: [0.8, 0.1, 0.1]
-              seed: 0
-              children: [train, val, test]
-```
-
-Loading a pipeline imports the modules it names: load trusted files only.
+See torchms.data.selection.
 """
 
 from __future__ import annotations
@@ -85,45 +15,17 @@ import sys
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any
 
 import torch
 import yaml
-from jaxtyping import Bool, Int
+from jaxtyping import Bool
 from torch.utils.data import DataLoader
 
 from torchms.config import InvalidConfig, _build
 from torchms.data.auto import LoaderConfig, detect_config, detect_hardware, place
 from torchms.data.batching import Structures
-from torchms.data.hdf5 import HDF5Dataset
-from torchms.data.memory import InMemoryDataset
-from torchms.data.split import split_indices
-
-Dataset = HDF5Dataset | InMemoryDataset
-
-
-@dataclass(frozen=True)
-class Selection:
-    """Some structures of a dataset, and the nodes which selected them.
-
-    A selection is given to a node of a pipeline, and the selection of a leaf
-    is returned by Node.select.
-
-    Attributes:
-        indices: Positions of the structures in the dataset given to
-            Node.select, on the CPU, in ascending order without duplicates,
-            shape (n,).
-        steps: Its route: the nodes from the first node of the pipeline to
-            the selection, the key of each node and of the child taken, see
-            Node.key. Two selections of the same dataset made by the same
-            steps are the same.
-    """
-
-    indices: Int[torch.Tensor, "n"]
-    steps: tuple[str, ...] = ()
-
-    def __len__(self) -> int:
-        return len(self.indices)
+from torchms.data.selection.selections import Dataset, Selection, Selections
 
 
 @dataclass(frozen=True)
@@ -390,7 +292,7 @@ class Node(ABC):
 
         Examples:
             >>> Branch(children=(Leaf("a"),)).modules()
-            {'torchms.data.selection'}
+            {'torchms.data.selection.node'}
         """
         found = {type(self).__module__}
         for child in self.children:
@@ -465,7 +367,7 @@ class Node(ABC):
 
         Examples:
             >>> Branch.import_path()
-            'torchms.data.selection.Branch'
+            'torchms.data.selection.node.Branch'
         """
         if "<locals>" in cls.__qualname__:
             raise ValueError(
@@ -496,7 +398,7 @@ class Node(ABC):
 
         Examples:
             >>> Branch(children=(Leaf("a"), Leaf("b"))).to_mapping()
-            {'torchms.data.selection.Branch': {'children': ['a', 'b']}}
+            {'torchms.data.selection.node.Branch': {'children': ['a', 'b']}}
         """
         settings = {
             setting.name: Node.plain(getattr(self, setting.name))
@@ -687,60 +589,6 @@ class Branch(Node):
 
 
 @dataclass(frozen=True)
-class Split(Node):
-    """Cut the selection at random in parts of given fractions, one per child.
-
-    The structures are not read: the parts depend only on the number of
-    structures of the selection, the fractions and the seed, see
-    split_indices. Every structure of the selection goes to one child and
-    only one; the last child takes what the rounding of the others leaves.
-
-    Attributes:
-        fractions: Share of the selection given to each child, in their
-            order: positive numbers which sum to 1.
-        seed: Seed of the random order of the structures.
-
-    Examples:
-        >>> split = Split((0.8, 0.2), children=(Leaf("train"), Leaf("test")))
-        >>> split.routes()["test"]
-        ('Split(fractions=(0.8, 0.2), seed=0)[1]',)
-    """
-
-    fractions: tuple[float, ...]
-    seed: int = 0
-
-    def __post_init__(self):
-        # checks the fractions, on a selection without structures
-        split_indices(0, self.fractions, self.seed)
-
-        # a split is built without its children when it is loaded, see
-        # Node.from_mapping, and given them after
-        if self.children and len(self.children) != len(self.fractions):
-            raise ValueError(
-                f"a split of {len(self.fractions)} fractions must have "
-                f"{len(self.fractions)} children, not {len(self.children)}"
-            )
-
-    def evaluate(
-        self,
-        dataset: Dataset,
-        config: LoaderConfig,
-        selection: Selection,
-    ) -> dict[str, Selection]:
-        # positions in the selection, in ascending order
-        parts = split_indices(len(selection), self.fractions, self.seed)
-
-        results: dict[str, Selection] = {}
-        for index, (child, local) in enumerate(zip(self.children, parts)):
-            part = Selection(
-                selection.indices[local], self.child_steps(selection.steps, index)
-            )
-            results.update(child.evaluate(dataset, config, part))
-
-        return results
-
-
-@dataclass(frozen=True)
 class Filter(Node):
     """Keep the structures which pass a condition: one child.
 
@@ -753,157 +601,3 @@ class Filter(Node):
 
     def assign(self, structures: Structures) -> Bool[torch.Tensor, "1 n_struct"]:
         return self.mask(structures).unsqueeze(0)
-
-
-@dataclass(frozen=True)
-class Selections:
-    """Named selections of a dataset.
-
-    Attributes:
-        num_structures: Number of structures of the dataset.
-        selections: The selections by name.
-        pipeline: The pipeline which made them, as Node.to_mapping writes it,
-            None if it is not known or cannot be written.
-        code: Version of the code of the pipeline, see Node.code.
-        FORMAT: What a file of selections says it is.
-        VERSION: Version of the layout of the file.
-    """
-
-    num_structures: int
-    selections: dict[str, Selection]
-    pipeline: str | dict[str, Any] | None = None
-    code: dict[str, str] = field(default_factory=dict)
-
-    FORMAT: ClassVar[str] = "torchms-selections"
-    VERSION: ClassVar[int] = 2
-
-    def __getitem__(self, name: str) -> Int[torch.Tensor, "n"]:
-        """Indices of the structures of a selection, in the dataset."""
-        return self.selections[name].indices
-
-    def __contains__(self, name: str) -> bool:
-        return name in self.selections
-
-    def names(self) -> list[str]:
-        """Names of the selections."""
-        return list(self.selections)
-
-    def routes(self) -> dict[str, tuple[str, ...]]:
-        """The steps of each selection, by name: the ones of Node.routes."""
-        return {name: selection.steps for name, selection in self.selections.items()}
-
-    @staticmethod
-    def default_file(dataset: Dataset, digest: str) -> str:
-        """The file of the selections of a pipeline, next to the file of a dataset.
-
-        Args:
-            dataset: The dataset, read from its own file.
-            digest: The digest of the pipeline, see Node.digest.
-
-        Examples:
-            >>> import tempfile
-            >>> from torchms.data.batching import Structures
-            >>> with tempfile.TemporaryDirectory() as directory:
-            ...     file = os.path.join(directory, "mp-20.hdf5")
-            ...     HDF5Dataset.from_structures(file, Structures.diamond())
-            ...     dataset = HDF5Dataset(file)
-            ...     os.path.basename(Selections.default_file(dataset, "3f9a1c0b7e2d"))
-            'mp-20.selections.3f9a1c0b7e2d.json'
-
-        Raises:
-            ValueError: If the dataset has no file of its own: it is in
-                memory, or it is some of the structures of its file.
-        """
-        if not isinstance(dataset, HDF5Dataset) or dataset.indices is not None:
-            raise ValueError(
-                "the selections of a dataset in memory, or of a subset of a "
-                "file, have no file by default: give cache a file, or False"
-            )
-
-        stem = os.path.splitext(dataset.hdf5_file)[0]
-
-        return f"{stem}.selections.{digest}.json"
-
-    def save(self, file: str | os.PathLike) -> None:
-        """Write the selections to a JSON file, replacing it.
-
-        The file is written next to it then moved: it is never left half
-        written.
-        """
-        content = {
-            "format": self.FORMAT,
-            "version": self.VERSION,
-            "num_structures": self.num_structures,
-            "pipeline": self.pipeline,
-            "code": self.code,
-            "selections": {
-                name: {
-                    "steps": list(selection.steps),
-                    "indices": selection.indices.tolist(),
-                }
-                for name, selection in self.selections.items()
-            },
-        }
-
-        # one per process: two processes can write the same file
-        temporary = f"{os.fspath(file)}.{os.getpid()}.tmp"
-        with open(temporary, "w", encoding="utf-8") as output:
-            json.dump(content, output)
-        os.replace(temporary, file)
-
-    @classmethod
-    def load(
-        cls, file: str | os.PathLike, num_structures: int | None = None
-    ) -> Selections:
-        """Read the selections of a JSON file written by save.
-
-        Args:
-            file: The file.
-            num_structures: Number of structures of the dataset, to check that
-                the selections were made for it.
-
-        Raises:
-            ValueError: If the file is not a file of selections, if it was
-                made for a dataset of another size, or if the indices of a
-                selection are not structures of the dataset in ascending
-                order without duplicates.
-        """
-        with open(file, "r", encoding="utf-8") as source:
-            content = json.load(source)
-
-        if content.get("format") != cls.FORMAT or content.get("version") != cls.VERSION:
-            raise ValueError(
-                f"{os.fspath(file)} is not a file of selections of version "
-                f"{cls.VERSION}"
-            )
-
-        size = int(content["num_structures"])
-        if num_structures is not None and size != num_structures:
-            raise ValueError(
-                f"the selections of {os.fspath(file)} are the ones of a dataset "
-                f"of {size} structures, not {num_structures}"
-            )
-
-        selections = {}
-        for name, saved in content["selections"].items():
-            indices = torch.tensor(saved["indices"], dtype=torch.int64)
-
-            # the indices of a selection, as save writes them: structures of
-            # the dataset in ascending order, without duplicates
-            if indices.dim() != 1:
-                raise ValueError(f'selection "{name}": indices must be a list')
-            if len(indices) > 0 and (int(indices[0]) < 0 or int(indices[-1]) >= size):
-                raise ValueError(
-                    f'selection "{name}": indices must be between 0 and {size}'
-                )
-            if bool((indices[1:] <= indices[:-1]).any()):
-                raise ValueError(
-                    f'selection "{name}": indices must be ascending, without '
-                    "duplicates"
-                )
-
-            selections[name] = Selection(indices, tuple(saved["steps"]))
-
-        return cls(
-            size, selections, content.get("pipeline"), dict(content.get("code", {}))
-        )

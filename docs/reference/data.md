@@ -8,11 +8,19 @@
 
 ::: torchms.data.datasets
 
-## Filters and splits
+## Filters
 
 ::: torchms.data.filters
 
-::: torchms.data.split
+## Selections and splits
+
+::: torchms.data.selection
+
+::: torchms.data.selection.node
+
+::: torchms.data.selection.split
+
+::: torchms.data.selection.selections
 
 ## HDF5 files
 
