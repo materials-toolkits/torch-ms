@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, TypeVar
 
+from torchms.cache import cache_directory
 from torchms.models.estimator.config import config_files, load_config
 
 Entry = TypeVar("Entry")
@@ -54,19 +55,6 @@ def named(checkpoints: Mapping[str, Entry], name: str) -> Entry:
     return checkpoints[name]
 
 
-def cache_directory() -> Path:
-    """Directory of the downloaded weights.
-
-    "$TORCHMS_CACHE" if set, else "$XDG_CACHE_HOME/torchms" or
-    "~/.cache/torchms".
-    """
-    cache = os.environ.get("TORCHMS_CACHE")
-    if cache is not None:
-        return Path(cache)
-
-    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "torchms"
-
-
 def sha256(file_name: str | os.PathLike) -> str:
     """SHA-256 of a file, as an hexadecimal string."""
     digest = hashlib.sha256()
@@ -86,7 +74,7 @@ def local_path(
     Args:
         checkpoint: Weights to locate.
         model: Name of the subdirectory of the cache, one per kind of model.
-        cache: Directory of the weights, see cache_directory by default.
+        cache: Directory of the weights, see torchms.cache.cache_directory by default.
     """
     directory = cache_directory() if cache is None else Path(cache)
     filename = checkpoint.filename or checkpoint.url.rsplit("/", maxsplit=1)[-1]
@@ -101,7 +89,7 @@ def fetch(
     Args:
         checkpoint: Weights to get.
         model: Name of the subdirectory of the cache, one per kind of model.
-        cache: Directory of the weights, see cache_directory by default.
+        cache: Directory of the weights, see torchms.cache.cache_directory by default.
 
     Returns:
         Path of the weights.
@@ -167,7 +155,7 @@ def checkpoint_paths(
     Args:
         model: Model of the weights, a key of CHECKPOINTS: "orb", "mace"...
         name: Name of the weights of this model.
-        cache: Directory of the weights, see cache_directory by default.
+        cache: Directory of the weights, see torchms.cache.cache_directory by default.
 
     Raises:
         KeyError: If the model or its weights are unknown.
@@ -193,7 +181,7 @@ def download(
     Args:
         model: Model of the weights, a key of CHECKPOINTS: "orb", "mace"...
         name: Name of the weights of this model.
-        cache: Directory of the weights, see cache_directory by default.
+        cache: Directory of the weights, see torchms.cache.cache_directory by default.
 
     Returns:
         Path of each file, in the order of the configuration of the model.

@@ -8,6 +8,7 @@ import dataclasses
 import hashlib
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import types
@@ -475,12 +476,6 @@ class TestCache:
         with pytest.raises(ValueError, match="version"):
             run(dataset, pipeline(), storage, file)
 
-    def test_no_file_by_default_without_a_file_of_its_own(self, dataset, storage):
-        whole = dataset if storage == "ram" else dataset.subset([0, 1])
-
-        with pytest.raises(ValueError, match="give cache a file, or False"):
-            pipeline().select(whole, config=config(storage))
-
     def test_without_file(self, dataset, storage, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         before = sorted(tmp_path.iterdir())
@@ -488,6 +483,100 @@ class TestCache:
         run(dataset, pipeline(), storage, cache=False)
 
         assert sorted(tmp_path.iterdir()) == before
+
+
+class TestDefaultFile:
+    """Where Node.select keeps the selections when it is given no file."""
+
+    @pytest.fixture(autouse=True)
+    def cache(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("TORCHMS_CACHE", str(tmp_path / "cache"))
+        return tmp_path / "cache"
+
+    def test_a_subset_has_a_file_of_its_rows(self, tmp_path, mp20, monkeypatch):
+        part = mp20.subset([1, 4, 7, 10, 13, 16, 19, 22, 25])
+        made = pipeline().select(part, config=config("file"))
+
+        (name,) = files(tmp_path)
+        assert name.startswith("mp-20.rows-") and pipeline().digest() in name
+
+        # the same rows: taken from the file
+        monkeypatch.setattr(Multiple, "assign", computed_again)
+        monkeypatch.setattr(Below, "assign", computed_again)
+        again = pipeline().select(
+            mp20.subset([1, 4, 7, 10, 13, 16, 19, 22, 25]), config=config("file")
+        )
+        assert again.routes() == made.routes()
+        for selection in made.names():
+            assert again[selection].tolist() == made[selection].tolist()
+
+    def test_a_filter_has_a_file_of_its_rows(self, tmp_path, mp20):
+        def small(structures):
+            return numbers(structures) < 15
+
+        filtered = mp20.filter(small)
+        pipeline().select(filtered, config=config("file"))
+        pipeline().select(filtered, config=config("file"))
+
+        assert len(files(tmp_path)) == 1
+
+    def test_other_rows_have_another_file(self, tmp_path, mp20):
+        for rows in ([0, 1, 2, 3], [0, 1, 2, 4], [3, 2, 1, 0]):
+            pipeline().select(mp20.subset(rows), config=config("file"))
+
+        assert len(files(tmp_path)) == 3
+
+    def test_in_memory_nothing_is_kept(self, structures, tmp_path, cache, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        before = sorted(tmp_path.iterdir())
+
+        made = pipeline().select(InMemoryDataset(structures), config=config("ram"))
+
+        assert made["six"].tolist() == [18, 24]
+        assert Selections.default_file(InMemoryDataset(structures), "digest") is None
+        assert sorted(tmp_path.iterdir()) == before
+
+    def test_a_file_of_hugging_face_goes_to_the_cache(
+        self, tmp_path, cache, structures
+    ):
+        snapshot = tmp_path / "hub" / "datasets--org--name" / "snapshots" / "abc123"
+        snapshot.mkdir(parents=True)
+        HDF5Dataset.from_structures(snapshot / "all.hdf5", structures)
+
+        pipeline().select(HDF5Dataset(snapshot / "all.hdf5"), config=config("file"))
+
+        assert files(snapshot) == []
+        assert files(cache / "selections" / "org--name" / "abc123") == [
+            f"all.selections.{pipeline().digest()}.json"
+        ]
+
+    def test_a_file_of_a_subdirectory_of_a_repository(self, tmp_path, cache):
+        file = (
+            tmp_path / "datasets--org--name" / "snapshots" / "abc123" / "qm9" / "x.hdf5"
+        )
+
+        assert Selections.hub_directory(file) == str(
+            cache / "selections" / "org--name" / "abc123" / "qm9"
+        )
+
+    @pytest.mark.skipif(
+        hasattr(os, "geteuid") and os.geteuid() == 0, reason="root writes anywhere"
+    )
+    def test_a_directory_which_cannot_be_written(self, tmp_path, cache, structures):
+        directory = tmp_path / "shared"
+        directory.mkdir()
+        HDF5Dataset.from_structures(directory / "mp-20.hdf5", structures)
+        directory.chmod(0o555)
+        try:
+            pipeline().select(
+                HDF5Dataset(directory / "mp-20.hdf5"), config=config("file")
+            )
+        finally:
+            directory.chmod(0o755)
+
+        assert files(directory) == []
+        (local,) = (cache / "selections" / "local").iterdir()
+        assert files(local) == [f"mp-20.selections.{pipeline().digest()}.json"]
 
 
 class TestSelections:

@@ -6,14 +6,17 @@ They are made by a pipeline, see torchms.data.selection.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import os
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+import numpy as np
 import torch
 from jaxtyping import Int
 
+from torchms.cache import cache_directory
 from torchms.data.hdf5 import HDF5Dataset
 from torchms.data.memory import InMemoryDataset
 
@@ -135,12 +138,23 @@ class Selections:
         return {name: selection.steps for name, selection in self.selections.items()}
 
     @staticmethod
-    def default_file(dataset: Dataset, digest: str) -> str:
-        """The file of the selections of a pipeline, next to the file of a dataset.
+    def default_file(dataset: Dataset, digest: str) -> str | None:
+        """The file of the selections of a pipeline on a dataset, by default.
+
+        Next to the file of the dataset, "<stem>.selections.<digest>.json", in
+        the cache of torchms (see torchms.cache.cache_directory) for a file of
+        the cache of Hugging Face, or for a file in a directory which cannot
+        be written. The selections of some rows of the file, a filtered
+        dataset for instance, have their own file: its name has a hash of the
+        rows, ".rows-<hash>", see rows_tag.
 
         Args:
-            dataset: The dataset, read from its own file.
+            dataset: The dataset given to Node.select.
             digest: The digest of the pipeline, see Node.digest.
+
+        Returns:
+            The file, None for a dataset in memory: it has no file to name
+            its selections after.
 
         Examples:
             >>> import tempfile
@@ -151,26 +165,82 @@ class Selections:
             ...     dataset = HDF5Dataset(file)
             ...     os.path.basename(Selections.default_file(dataset, "3f9a1c0b7e2d"))
             'mp-20.selections.3f9a1c0b7e2d.json'
-
-        Raises:
-            ValueError: If the dataset has no file of its own: it is in
-                memory, or it is some of the structures of its file.
         """
-        if not isinstance(dataset, HDF5Dataset) or dataset.indices is not None:
-            raise ValueError(
-                "the selections of a dataset in memory, or of a subset of a "
-                "file, have no file by default: give cache a file, or False"
+        if not isinstance(dataset, HDF5Dataset):
+            return None
+
+        directory, name = os.path.split(os.path.abspath(dataset.hdf5_file))
+        stem = os.path.splitext(name)[0]
+        if dataset.indices is not None:
+            stem = f"{stem}.{Selections.rows_tag(dataset.indices)}"
+
+        hub = Selections.hub_directory(dataset.hdf5_file)
+        if hub is not None:
+            directory = hub
+        elif not os.access(directory, os.W_OK):
+            path = hashlib.sha256(os.path.abspath(dataset.hdf5_file).encode())
+            directory = os.path.join(
+                cache_directory(), "selections", "local", path.hexdigest()[:12]
             )
 
-        stem = os.path.splitext(dataset.hdf5_file)[0]
+        return os.path.join(directory, f"{stem}.selections.{digest}.json")
 
-        return f"{stem}.selections.{digest}.json"
+    @staticmethod
+    def rows_tag(rows: np.ndarray) -> str:
+        """The part of the name of a file of selections which says its rows.
+
+        A hash of the rows, in their order: the selections are positions in
+        the dataset, another order is another file.
+
+        Examples:
+            >>> Selections.rows_tag(np.array([0, 2, 5]))
+            'rows-f62528b597c4'
+        """
+        rows = np.ascontiguousarray(rows, dtype=np.int64)
+
+        return f"rows-{hashlib.sha256(rows.tobytes()).hexdigest()[:12]}"
+
+    @staticmethod
+    def hub_directory(hdf5_file: str | os.PathLike) -> str | None:
+        """The directory of the selections of a file of the Hugging Face cache.
+
+        A file downloaded from Hugging Face is in its cache,
+        ".../datasets--<org>--<name>/snapshots/<commit>/<filename>", which
+        can be cleaned at any time: its selections go to the cache of torchms,
+        "selections/<org>--<name>/<commit>", a directory per revision.
+
+        Returns:
+            The directory, None for a file which is not in the cache of
+            Hugging Face.
+
+        Examples:
+            >>> file = "/hf/datasets--org--mp-20/snapshots/abc123/all.hdf5"
+            >>> os.path.relpath(Selections.hub_directory(file), cache_directory())
+            'selections/org--mp-20/abc123'
+            >>> Selections.hub_directory("/data/mp-20/all.hdf5") is None
+            True
+        """
+        parts = os.path.abspath(hdf5_file).split(os.sep)
+
+        # the last "snapshots" of the path, after the directory of a repository
+        for index in range(len(parts) - 3, 0, -1):
+            repository = parts[index - 1]
+            if parts[index] == "snapshots" and repository.startswith(
+                ("datasets--", "models--", "spaces--")
+            ):
+                # "datasets--<org>--<name>" to "<org>--<name>"
+                name = repository.split("--", 1)[1]
+                return os.path.join(
+                    cache_directory(), "selections", name, *parts[index + 1 : -1]
+                )
+
+        return None
 
     def save(self, file: str | os.PathLike) -> None:
         """Write the selections to a JSON file, replacing it.
 
-        The file is written next to it then moved: it is never left half
-        written.
+        Its directory is created if it does not exist. The file is written
+        next to it then moved: it is never left half written.
         """
         content = {
             "format": self.FORMAT,
@@ -186,6 +256,8 @@ class Selections:
                 for name, selection in self.selections.items()
             },
         }
+
+        os.makedirs(os.path.dirname(os.path.abspath(file)), exist_ok=True)
 
         # one per process: two processes can write the same file
         temporary = f"{os.fspath(file)}.{os.getpid()}.tmp"

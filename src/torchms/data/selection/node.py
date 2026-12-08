@@ -204,7 +204,8 @@ class Node(ABC):
         """Make the selections of the pipeline which starts at this node.
 
         The selections are kept in a JSON file of the pipeline, next to the
-        file of the dataset by default (see Selections.default_file). When it
+        file of the dataset by default (see Selections.default_file), and not
+        kept for a dataset in memory unless cache is a file. When it
         has them, made by the same code (see code), they are read from it and
         the dataset is not even loaded. Otherwise they are computed, and the
         file is written.
@@ -212,9 +213,9 @@ class Node(ABC):
         Args:
             dataset: The dataset given to the node. Its transform is not
                 applied to the structures given to the nodes.
-            cache: The JSON file of the selections. True for the one of the
-                pipeline next to the file of the dataset, False to compute
-                without file.
+            cache: The JSON file of the selections. True for the default
+                file of the dataset, see Selections.default_file, False to
+                compute without file.
             config: How the dataset is read, see auto_loader: where it lives,
                 the size of the batches given to the nodes, their device and
                 the workers of a file. Detected by default.
@@ -229,8 +230,7 @@ class Node(ABC):
 
         Raises:
             ValueError: If two selections have the same name, if a node does
-                not give one row per child, if cache is True for a dataset
-                without its own file, or if the file of the selections is
+                not give one row per child, or if the file of the selections is
                 the one of another pipeline or of a dataset of another size.
         """
         plain = dataset.with_transform(None)
@@ -239,10 +239,16 @@ class Node(ABC):
         # the names are checked before anything is computed
         routes = self.routes()
 
-        file = Selections.default_file(plain, self.digest()) if cache is True else cache
-        code = self.code() if file is not False else {}
+        file: str | os.PathLike | None
+        if cache is True:
+            file = Selections.default_file(plain, self.digest())
+        elif cache is False:
+            file = None
+        else:
+            file = cache
+        code = self.code() if file is not None else {}
 
-        if file is not False and os.path.exists(file):
+        if file is not None and os.path.exists(file):
             saved = Selections.load(file, num_structures)
             if saved.routes() != routes:
                 raise ValueError(
@@ -269,7 +275,7 @@ class Node(ABC):
         selections = Selections(
             num_structures, {name: made[name] for name in routes}, mapping, code
         )
-        if file is not False:
+        if file is not None:
             selections.save(file)
 
         return selections.bind(dataset)

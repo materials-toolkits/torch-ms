@@ -65,6 +65,9 @@ given a whole dataset.
 The selections of a pipeline are kept in a JSON file of their own, next to the
 file of the dataset by default: mp-20.selections.<digest>.json, where the
 digest is a hash of the routes of the pipeline (see Node.routes, Node.digest).
+Some rows of a file, a filtered dataset, have a file of their rows, a dataset
+of Hugging Face has its files in the cache of torchms, and a dataset in memory
+none: see Selections.default_file.
 Pipelines switched between experiments have files of their own, and a
 pipeline which changes gets a new file. The file is saved with the pipeline
 and the version of its code (see Node.code): the selections are computed again

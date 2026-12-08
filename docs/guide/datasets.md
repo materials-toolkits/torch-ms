@@ -13,9 +13,9 @@ from torchms.graph.transforms import AddRadiusGraph
 # 1. load a dataset, 2. keep the structures you want: here without the failed calculations
 dataset = load_dataset("lematerial/unique", filter=Filter(maximum={"total_energy": 0.0}))
 
-# 3. split it, the indices of the parts kept in a file
+# 3. split it, the indices of the parts kept in a file of the cache
 split = Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test")))
-selections = split.select(dataset, cache="lematerial.selections.json")
+selections = split.select(dataset)
 train = selections.subset("train")
 
 # 4. batches of 128 crystals with their graph, on the GPU
@@ -182,7 +182,7 @@ from torchms.data.selection import Leaf, Split
 dataset = load_dataset("qm9", filter=Filter(equal={"uncharacterized": 0}))
 
 split = Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test")))
-selections = split.select(dataset, cache="qm9.selections.json")
+selections = split.select(dataset)
 
 train = selections.subset("train")
 val = selections.subset("val")
@@ -204,19 +204,33 @@ selections["test"]                     # the indices of the test set
 made them and the version of its code. The next call reads them from the file and computes
 nothing; they are computed again when the code of the pipeline changed.
 
-- A dataset read whole from its file has a file of selections by default, next to it:
-  `mp-20.selections.<digest>.json`, where the digest is a hash of the pipeline. Another
-  pipeline, another seed for instance, has its own file.
-- A dataset filtered when loaded, or held in memory, is given its file with `cache=`.
-  `cache=False` keeps nothing.
+The file is chosen from the dataset given to `select`, and named after the pipeline: the
+digest in its name is a hash of the pipeline, another pipeline (another seed for instance) has
+its own file.
+
+| Dataset | File of its selections |
+|---|---|
+| a file read whole | `mp-20.selections.<digest>.json`, next to the file |
+| some rows of a file: filtered, or a subset | `mp-20.rows-<hash>.selections.<digest>.json`, next to the file |
+| downloaded from Hugging Face (`load_dataset`) | `selections/<org>--<name>/<commit>/…` in the cache of torchms |
+| a file in a directory which cannot be written | `selections/local/<hash of its path>/…` in the cache of torchms |
+| held in memory | none: computed at each call |
+
+- The hash of the rows is the one of the rows kept, in their order: the same filter on the
+  same file reuses its file, another filter has its own.
+- The cache of torchms is `$TORCHMS_CACHE`, `~/.cache/torchms` by default. A dataset of
+  Hugging Face has a directory per revision, and cleaning the cache of Hugging Face does not
+  remove its selections.
+- `cache="file.json"` keeps them in the file given, `cache=False` keeps nothing.
 - The file records the number of structures of the dataset: `select` raises an error for a
   dataset of another size, or for a file made by another pipeline.
-- The file read alone, `Selections.load("qm9.selections.json")`, has the indices only: bind
-  it to its dataset to get the parts, `selections.bind(dataset).subset("train")`.
+- The file read alone, `Selections.load(file)`, has the indices only: bind it to its dataset
+  to get the parts, `selections.bind(dataset).subset("train")`.
 
-!!! note "A split saved after a filter"
-    The indices are positions in the dataset which was split. A split saved after a filter
-    must be loaded after the same filter: the size of the dataset is checked, not the filter.
+!!! note "Filter in the pipeline, or when loading"
+    A filter given to `load_dataset` runs at each call, a `Filter` node of the pipeline is
+    computed once and kept with the selections. A file given with `cache=` after a filter must
+    be read after the same filter: the size of the dataset is checked, not the filter.
 
 ### The published split
 
@@ -232,7 +246,7 @@ from torchms.data.selection import Leaf, StandardSplit
 dataset = load_dataset("mp-20/all", filter=Filter(max_energy_above_hull=0.1))
 
 split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
-selections = split.select(dataset, cache="mp-20.selections.json")
+selections = split.select(dataset)
 
 train = selections.subset("train")
 ```
