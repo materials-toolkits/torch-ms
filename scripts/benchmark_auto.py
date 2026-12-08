@@ -18,7 +18,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from torchms.data import LoaderSet, OnDevice, Structures, auto_loader
-from torchms.data.auto import MAX_WORKERS
+from torchms.data.loader.config import MAX_WORKERS
 from torchms.data.augmentation import Compose
 from torchms.graph.transforms import AddQuadruplets, AddRadiusGraph, AddTriplets
 

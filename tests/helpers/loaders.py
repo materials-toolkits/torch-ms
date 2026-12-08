@@ -7,7 +7,7 @@ from typing import Any
 import torch
 
 from torchms.data import AutoLoader, LoaderSet, Source, auto_loader
-from torchms.data.auto import DatasetLike
+from torchms.data.datasets import DatasetLike
 
 
 class Loaders:

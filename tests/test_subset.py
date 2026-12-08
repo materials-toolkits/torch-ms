@@ -16,8 +16,8 @@ from torchms.data import (
     Source,
     auto_loader,
 )
-from torchms.data.auto import dataset_size
-from torchms.data.selection import Keep, Leaf, Split
+from torchms.data.loader.config import dataset_size
+from torchms.data.loader import Keep, Leaf, Split
 
 N = 40
 

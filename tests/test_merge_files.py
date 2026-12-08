@@ -10,7 +10,7 @@ import pytest
 import torch
 
 from torchms.data import HDF5Dataset, Structures
-from torchms.data.selection import CoreMofVariant, Leaf, Unique
+from torchms.data.loader import CoreMofVariant, Leaf, Unique
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
 

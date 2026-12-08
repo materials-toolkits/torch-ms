@@ -59,7 +59,7 @@ batches which fit on a GPU.
 
 ```{.python notest}
 from torchms.data import Filter
-from torchms.data.selection import Keep, Leaf
+from torchms.data.loader import Keep, Leaf
 
 pipeline = Keep(Filter(max_atoms=200), children=(Leaf("small"),))
 small = pipeline.select("qmof").subset("small")

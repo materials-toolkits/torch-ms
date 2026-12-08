@@ -19,8 +19,10 @@ from torchms.data import (
     auto_loader,
     detect_hardware,
 )
-from torchms.data import auto
-from torchms.data.auto import Hardware, batch_candidates, probe_batch_size
+from torchms.data.loader import config as loader_config
+from torchms.data.loader import hardware
+from torchms.data.loader.config import batch_candidates, probe_batch_size
+from torchms.data.loader.hardware import Hardware
 from torchms.data.augmentation import LatticeRotation
 from torchms.graph.transforms import AddRadiusGraph, AddTriplets
 
@@ -184,7 +186,7 @@ class TestHardware:
         assert 0 < hardware.gpu_free <= hardware.gpu_total
 
     def test_cores_of_the_job(self, monkeypatch):
-        monkeypatch.setattr(auto.os, "sched_getaffinity", lambda pid: {0, 1, 2})
+        monkeypatch.setattr(hardware.os, "sched_getaffinity", lambda pid: {0, 1, 2})
 
         assert detect_hardware("cpu").cpus == 3
 
@@ -193,14 +195,14 @@ class TestHardware:
         path = tmp_path / "meminfo"
         if meminfo is not None:
             path.write_text(f"MemTotal: 99 kB\nMemAvailable:   {meminfo} kB\n")
-        monkeypatch.setattr(auto, "MEMINFO", path)
+        monkeypatch.setattr(hardware, "MEMINFO", path)
 
         root = tmp_path / "cgroup"
         job = root / "slurm" / "job_1"
         job.mkdir(parents=True)
         (tmp_path / "proc").write_text("0::/slurm/job_1\n")
-        monkeypatch.setattr(auto, "PROC_CGROUP", tmp_path / "proc")
-        monkeypatch.setattr(auto, "CGROUP_ROOT", root)
+        monkeypatch.setattr(hardware, "PROC_CGROUP", tmp_path / "proc")
+        monkeypatch.setattr(hardware, "CGROUP_ROOT", root)
         monkeypatch.delenv("SLURM_MEM_PER_NODE", raising=False)
 
         for directory in (root, job.parent, job):
@@ -216,19 +218,19 @@ class TestHardware:
     def test_ram_of_the_machine(self, tmp_path, monkeypatch):
         self.files(tmp_path, monkeypatch, meminfo=1000)
 
-        assert auto.available_ram() == 1000 * 1024
+        assert hardware.available_ram() == 1000 * 1024
 
     def test_ram_of_the_job(self, tmp_path, monkeypatch):
         self.files(tmp_path, monkeypatch, meminfo=10**8, limit=64 * GB, usage=4 * GB)
 
-        assert auto.available_ram() == 60 * GB
+        assert hardware.available_ram() == 60 * GB
 
     def test_limit_of_a_cgroup_above(self, tmp_path, monkeypatch):
         root = self.files(tmp_path, monkeypatch, meminfo=10**8)
         (root / "slurm" / "memory.max").write_text(f"{8 * GB}\n")
         (root / "slurm" / "memory.current").write_text(f"{GB}\n")
 
-        assert auto.available_ram() == 7 * GB
+        assert hardware.available_ram() == 7 * GB
 
     def test_cgroups_of_the_first_version(self, tmp_path, monkeypatch):
         root = self.files(tmp_path, monkeypatch, meminfo=10**8)
@@ -238,24 +240,24 @@ class TestHardware:
         (job / "memory.limit_in_bytes").write_text(f"{16 * GB}\n")
         (job / "memory.usage_in_bytes").write_text(f"{GB}\n")
 
-        assert auto.available_ram() == 15 * GB
+        assert hardware.available_ram() == 15 * GB
 
     def test_memory_asked_to_slurm(self, tmp_path, monkeypatch):
         self.files(tmp_path, monkeypatch, meminfo=10**8)
         monkeypatch.setenv("SLURM_MEM_PER_NODE", "8192")
 
-        assert auto.available_ram() == 8 * GB
+        assert hardware.available_ram() == 8 * GB
 
     def test_job_without_limit(self, tmp_path, monkeypatch):
         self.files(tmp_path, monkeypatch, meminfo=1000)
 
-        assert auto.available_ram() == 1000 * 1024
+        assert hardware.available_ram() == 1000 * 1024
 
     def test_unknown_ram(self, tmp_path, monkeypatch):
         self.files(tmp_path, monkeypatch)
-        monkeypatch.setattr(auto, "PROC_CGROUP", tmp_path / "missing")
+        monkeypatch.setattr(hardware, "PROC_CGROUP", tmp_path / "missing")
 
-        assert auto.available_ram() is None
+        assert hardware.available_ram() is None
         assert detect_hardware("cpu").ram_available is None
 
 
@@ -587,7 +589,7 @@ class TestSeveralSources:
             auto_loader([], LoaderSet(4), device="cpu")
 
     def test_datasets_too_large_for_memory(self, hdf5, monkeypatch):
-        monkeypatch.setattr(auto, "RAM_SHARE", 0.0)
+        monkeypatch.setattr(loader_config, "RAM_SHARE", 0.0)
 
         with pytest.raises(ValueError, match="do not fit"):
             auto_loader(

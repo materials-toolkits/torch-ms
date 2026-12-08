@@ -1,6 +1,6 @@
 """Nodes of a pipeline: Node, their base, and Leaf, Branch and Keep.
 
-See torchms.data.selection.
+See torchms.data.loader.
 """
 
 from __future__ import annotations
@@ -23,16 +23,11 @@ from jaxtyping import Bool
 from torch.utils.data import DataLoader
 
 from torchms.config import InvalidConfig, _build
-from torchms.data.auto import (
-    LoaderConfig,
-    DatasetLike,
-    detect_config,
-    detect_hardware,
-    place,
-    resolve_source,
-)
 from torchms.data.batching import Structures
-from torchms.data.selection.selections import Dataset, Selection, Selections
+from torchms.data.datasets import DatasetLike, resolve_source
+from torchms.data.loader.config import LoaderConfig, detect_config, place
+from torchms.data.loader.hardware import detect_hardware
+from torchms.data.loader.selections import Dataset, Selection, Selections
 
 
 @dataclass(frozen=True)
@@ -317,7 +312,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
 
         Examples:
             >>> Branch(children=(Leaf("a"),)).modules()
-            {'torchms.data.selection.node'}
+            {'torchms.data.loader.node'}
         """
         found = {type(self).__module__}
         for child in self.children:
@@ -390,7 +385,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
 
         Examples:
             >>> Branch.import_path()
-            'torchms.data.selection.node.Branch'
+            'torchms.data.loader.node.Branch'
         """
         return Node.path_of(cls)
 
@@ -472,7 +467,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
 
         Examples:
             >>> Branch(children=(Leaf("a"), Leaf("b"))).to_mapping()
-            {'torchms.data.selection.node.Branch': {'children': ['a', 'b']}}
+            {'torchms.data.loader.node.Branch': {'children': ['a', 'b']}}
         """
         settings = {
             setting.name: Node.plain(getattr(self, setting.name))
@@ -558,7 +553,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
                 the fields of the class.
 
         Examples:
-            >>> mapping = {"torchms.data.selection.Branch": {"children": ["a"]}}
+            >>> mapping = {"torchms.data.loader.Branch": {"children": ["a"]}}
             >>> Node.from_mapping(mapping)
             Branch()
             >>> Node.from_mapping(mapping).children
@@ -689,9 +684,9 @@ class Keep(Node):
 
     The condition is a frozen dataclass called on the structures of a batch,
     which gives the mask of the structures kept: Filter of torchms.data, or
-    one of your own (see torchms.data.filters). A dataclass, so that it says what it does: its
-    repr names the selections and their file, see Node.routes, and it is
-    written to YAML with its settings.
+    one of your own (see torchms.data.filters). A dataclass, so that it says
+    what it does: its repr names the selections and their file, see
+    Node.routes, and it is written to YAML with its settings.
 
     Attributes:
         condition: The condition, called on the structures of a batch.
@@ -755,7 +750,7 @@ class Keep(Node):
         Examples:
             >>> from torchms.data import Filter
             >>> sorted(Keep(Filter(), children=(Leaf("a"),)).modules())
-            ['torchms.data.filters', 'torchms.data.selection.node']
+            ['torchms.data.filters', 'torchms.data.loader.node']
         """
         return super().modules() | {type(self.condition).__module__}
 

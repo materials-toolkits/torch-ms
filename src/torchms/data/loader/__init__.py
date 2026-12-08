@@ -1,12 +1,20 @@
-"""Named selections of the structures of a dataset, made by a pipeline of nodes.
+"""From a dataset to its batches: pipelines of selections, and auto_loader.
+
+A pipeline of nodes says which structures of a dataset are used and how they
+are split; auto_loader gives the batches of its parts, loaded the fastest way
+the hardware allows.
+
+Named selections
+----------------
 
 A selection is a set of structures of a dataset: the indices of its structures,
 in ascending order. A pipeline makes several named selections in one call,
 from a published dataset by its name, a file or a dataset, and keeps them.
 
 ```python
-from torchms.data import Filter, LoaderSet, Source, auto_loader
-from torchms.data.selection import Keep, Leaf, Split, Unique
+from torchms.data import Filter
+from torchms.data.loader import Keep, Leaf, LoaderSet, Source, Split, Unique
+from torchms.data.loader import auto_loader
 
 pipeline = Keep(Filter(max_atoms=64), children=(
     Unique(children=(
@@ -99,52 +107,81 @@ its children, a condition as the import path of its class with the settings
 which differ from their defaults, and a leaf as its name:
 
 ```yaml
-torchms.data.selection.node.Keep:
+torchms.data.loader.node.Keep:
   condition:
     torchms.data.filters.Filter:
       max_atoms: 20
   children:
-    - torchms.data.selection.node.Branch:
+    - torchms.data.loader.node.Branch:
         children:
           - filtered
-          - torchms.data.selection.split.Split:
+          - torchms.data.loader.split.Split:
               fractions: [0.8, 0.1, 0.1]
               seed: 0
               children: [train, val, test]
 ```
 
-The path of a class exported by this package, torchms.data.selection.Split
+The path of a class exported by this package, torchms.data.loader.Split
 for instance, is loaded as well. Loading a pipeline imports the modules it
 names: load trusted files only.
+
+Loaders
+-------
+
+auto_loader takes sources, a dataset with its pipeline (Source), and sets, a
+loader each (LoaderSet): see torchms.data.loader.auto. It detects the hardware
+(hardware), chooses where the datasets live and the size of the batches the
+graphs are built on (config), and gives the batches on the device with their
+graphs (on_device).
 
 The modules of the package:
 
 * node: Node, the base of the nodes, with Leaf, Branch and Keep;
 * split: Split;
 * property: ByProperty, and StandardSplit, Unique and CoreMofVariant;
-* selections: Selection and Selections, the selections and their file.
+* selections: Selection and Selections, the selections and their file;
+* sources: Source and LoaderSet, what auto_loader is given;
+* auto: auto_loader and AutoLoader;
+* config: LoaderConfig, how a dataset is loaded, and the rules choosing it;
+* hardware: Hardware, the CPU cores, the RAM and the GPU detected;
+* on_device: OnDevice, a loader whose batches are moved to a device and
+  transformed there.
 """
 
-from torchms.data.selection.node import Branch, Keep, Leaf, Node
-from torchms.data.selection.property import (
+from torchms.data.loader.auto import AutoLoader, auto_loader
+from torchms.data.loader.config import LoaderConfig, auto_config
+from torchms.data.loader.hardware import Hardware, detect_hardware
+from torchms.data.loader.node import Branch, Keep, Leaf, Node
+from torchms.data.loader.on_device import OnDevice
+from torchms.data.loader.property import (
     ByProperty,
     CoreMofVariant,
     StandardSplit,
     Unique,
 )
-from torchms.data.selection.selections import Selection, Selections
-from torchms.data.selection.split import Split
+from torchms.data.loader.selections import Selection, Selections
+from torchms.data.loader.sources import LoaderSet, Source
+from torchms.data.loader.split import Split
 
 __all__ = [
+    "AutoLoader",
     "Branch",
     "ByProperty",
     "CoreMofVariant",
+    "Hardware",
     "Keep",
     "Leaf",
+    "LoaderConfig",
+    "LoaderSet",
     "Node",
+    "OnDevice",
     "Selection",
     "Selections",
+    "Source",
     "Split",
     "StandardSplit",
     "Unique",
+    "auto_config",
+    "auto_loader",
+    "detect_hardware",
 ]

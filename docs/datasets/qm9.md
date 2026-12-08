@@ -69,7 +69,7 @@ as most papers do.
 
 ```{.python notest}
 from torchms.data import Filter
-from torchms.data.selection import Keep, Leaf
+from torchms.data.loader import Keep, Leaf
 
 pipeline = Keep(Filter(equal={"uncharacterized": 0}), children=(Leaf("characterized"),))
 characterized = pipeline.select("qm9").subset("characterized")

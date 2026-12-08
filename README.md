@@ -70,7 +70,7 @@ parts, `"<source>/<selection>"`, mixed in fixed shares per batch:
 
 ```python
 from torchms.data import Filter, LoaderSet, Source, auto_loader
-from torchms.data.selection import Keep, Leaf, Split, StandardSplit
+from torchms.data.loader import Keep, Leaf, Split, StandardSplit
 
 # the published training set of MP-20
 mp20 = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))

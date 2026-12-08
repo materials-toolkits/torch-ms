@@ -29,7 +29,7 @@ from torchms.data import (
     Structures,
     auto_loader,
 )
-from torchms.data.selection import (
+from torchms.data.loader import (
     Branch,
     ByProperty,
     CoreMofVariant,
@@ -310,7 +310,7 @@ class TestCache:
         monkeypatch.setattr(Keep, "assign", computed_again)
         monkeypatch.setattr(Below, "assign", computed_again)
         # the dataset is not even loaded
-        monkeypatch.setattr("torchms.data.selection.node.place", computed_again)
+        monkeypatch.setattr("torchms.data.loader.node.place", computed_again)
 
         again = run(dataset, pipeline(), storage, file)
         assert again["six"].tolist() == [18, 24]
@@ -331,7 +331,7 @@ class TestCache:
 
         # switching back: each pipeline reads its own file
         monkeypatch.setattr(Keep, "assign", computed_again)
-        monkeypatch.setattr("torchms.data.selection.node.place", computed_again)
+        monkeypatch.setattr("torchms.data.loader.node.place", computed_again)
 
         assert pipeline().select(mp20, config=config("file"))["six"].tolist() == [
             18,
@@ -392,7 +392,7 @@ class TestCache:
         saved = Selections.load(file)
         assert saved.pipeline == pipeline().to_mapping()
         assert saved.code == pipeline().code()
-        assert sorted(saved.code) == sorted({__name__, "torchms.data.selection.node"})
+        assert sorted(saved.code) == sorted({__name__, "torchms.data.loader.node"})
 
     def test_a_class_defined_in_a_function_is_cached(self, dataset, storage, tmp_path):
         @dataclass(frozen=True)
@@ -465,7 +465,7 @@ class TestCache:
         ).stdout.strip()
 
         # the commit, and a hash of the changes not committed yet if any
-        assert Node.version("torchms.data.selection.node").split("+")[0] == head
+        assert Node.version("torchms.data.loader.node").split("+")[0] == head
 
     def test_the_version_of_a_module_out_of_git(self, tmp_path, monkeypatch):
         source = tmp_path / "my_nodes.py"
@@ -695,7 +695,7 @@ class TestKeep:
 
     def test_the_code_of_the_condition_is_tracked(self):
         assert Keep(Multiple(2), children=(Leaf("a"),)).modules() == {
-            "torchms.data.selection.node",
+            "torchms.data.loader.node",
             __name__,
         }
         assert "torchms.data.filters" in Keep(Filter(), children=(Leaf("a"),)).code()
@@ -713,7 +713,7 @@ class TestKeep:
         root.save(tmp_path / "pipeline.yaml")
 
         written = yaml.safe_load((tmp_path / "pipeline.yaml").read_text())
-        condition = written["torchms.data.selection.node.Keep"]["condition"]
+        condition = written["torchms.data.loader.node.Keep"]["condition"]
         assert condition == {
             "torchms.data.filters.Filter": {
                 "exclude_elements": [16],
@@ -803,7 +803,7 @@ class TestYaml:
                 "condition": {multiple: {"k": 2}},
                 "children": [
                     {
-                        "torchms.data.selection.node.Branch": {
+                        "torchms.data.loader.node.Branch": {
                             "children": [
                                 "even",
                                 {
@@ -850,7 +850,7 @@ class TestYaml:
             Node.from_mapping(keep(Multiple, {}))
 
     def test_the_place_of_an_error_is_named(self):
-        branch = {"torchms.data.selection.Branch": {"children": ["a", {"x": 1}]}}
+        branch = {"torchms.data.loader.Branch": {"children": ["a", {"x": 1}]}}
 
         with pytest.raises(InvalidConfig, match=r"pipeline.children\[1\]"):
             Node.from_mapping(branch)
@@ -861,20 +861,20 @@ class TestYaml:
             ({"a": 1, "b": 2}, "one class of node"),
             (3, "one class of node"),
             ({"torchms.data.nothing.Node": {}}, "is not a class"),
-            ({"torchms.data.selection.Nothing": {}}, "is not a class"),
-            ({"torchms.data.selection.Selections": {}}, "is not a Node"),
-            ({"torchms.data.selection.Branch": {"children": "a"}}, "must be a list"),
-            ({"torchms.data.selection.Keep": {"condition": 3}}, "one class of"),
+            ({"torchms.data.loader.Nothing": {}}, "is not a class"),
+            ({"torchms.data.loader.Selections": {}}, "is not a Node"),
+            ({"torchms.data.loader.Branch": {"children": "a"}}, "must be a list"),
+            ({"torchms.data.loader.Keep": {"condition": 3}}, "one class of"),
             (
-                {"torchms.data.selection.Keep": {"condition": {"math.pi": {}}}},
+                {"torchms.data.loader.Keep": {"condition": {"math.pi": {}}}},
                 "is not a class",
             ),
             (
-                {"torchms.data.selection.Keep": {"condition": {"pathlib.Path": {}}}},
+                {"torchms.data.loader.Keep": {"condition": {"pathlib.Path": {}}}},
                 "is not a dataclass",
             ),
             (
-                {"torchms.data.selection.Leaf": {"name": "a", "children": ["b"]}},
+                {"torchms.data.loader.Leaf": {"name": "a", "children": ["b"]}},
                 "no children",
             ),
         ],
@@ -884,7 +884,7 @@ class TestYaml:
             Node.from_mapping(value)
 
     def test_the_long_form_of_a_leaf(self):
-        leaf = {"torchms.data.selection.Leaf": {"name": "a"}}
+        leaf = {"torchms.data.loader.Leaf": {"name": "a"}}
 
         assert Node.from_mapping(leaf) == Leaf("a")
 
@@ -982,7 +982,7 @@ class TestSplit:
         train_val_test(seed=3).save(file)
 
         assert yaml.safe_load(file.read_text()) == {
-            "torchms.data.selection.split.Split": {
+            "torchms.data.loader.split.Split": {
                 "fractions": [0.8, 0.1, 0.1],
                 "seed": 3,
                 "children": ["train", "val", "test"],
@@ -992,7 +992,7 @@ class TestSplit:
 
     def test_a_loaded_split_is_checked(self):
         value = {
-            "torchms.data.selection.Split": {
+            "torchms.data.loader.Split": {
                 "fractions": [0.5, 0.5],
                 "children": ["train", "val", "test"],
             }
@@ -1096,7 +1096,7 @@ class TestByProperty:
             ByProperty("split", (0.0, 1.0), children=standard_split().children)
 
         value = {
-            "torchms.data.selection.ByProperty": {
+            "torchms.data.loader.ByProperty": {
                 "name": "split",
                 "values": [0, 1],
                 "children": ["train", "val", "test"],
@@ -1110,7 +1110,7 @@ class TestByProperty:
         standard_split().save(file)
 
         assert yaml.safe_load(file.read_text()) == {
-            "torchms.data.selection.property.StandardSplit": {
+            "torchms.data.loader.property.StandardSplit": {
                 "name": "split",
                 "values": None,
                 "children": ["train", "val", "test"],
@@ -1118,13 +1118,13 @@ class TestByProperty:
         }
         assert Node.load(file) == standard_split()
 
-        short = {"torchms.data.selection.StandardSplit": {"children": ["a", "b"]}}
+        short = {"torchms.data.loader.StandardSplit": {"children": ["a", "b"]}}
         assert Node.from_mapping(short) == StandardSplit(
             children=(Leaf("a"), Leaf("b"))
         )
 
         loaded = Node.from_mapping(
-            {"torchms.data.selection.ByProperty": {"name": "x", "values": [1, 2]}}
+            {"torchms.data.loader.ByProperty": {"name": "x", "values": [1, 2]}}
         )
         assert loaded.values == (1.0, 2.0)
 
@@ -1204,7 +1204,7 @@ class TestPublished:
         root.save(tmp_path / "pipeline.yaml")
         text = (tmp_path / "pipeline.yaml").read_text()
 
-        assert "torchms.data.selection.property.CoreMofVariant" in text
+        assert "torchms.data.loader.property.CoreMofVariant" in text
         assert "variant: ncr" in text
         assert Node.load(tmp_path / "pipeline.yaml") == root
 

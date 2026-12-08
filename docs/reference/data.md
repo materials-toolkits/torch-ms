@@ -12,27 +12,37 @@
 
 ::: torchms.data.filters
 
-## Selections and splits
+## From a dataset to its batches: `torchms.data.loader`
 
-::: torchms.data.selection
+::: torchms.data.loader
 
-::: torchms.data.selection.node
+### Selections and splits
 
-::: torchms.data.selection.split
+::: torchms.data.loader.node
 
-::: torchms.data.selection.property
+::: torchms.data.loader.split
 
-::: torchms.data.selection.selections
+::: torchms.data.loader.property
+
+::: torchms.data.loader.selections
+
+### Loaders
+
+::: torchms.data.loader.auto
+
+::: torchms.data.loader.sources
+
+::: torchms.data.loader.config
+
+::: torchms.data.loader.hardware
+
+::: torchms.data.loader.on_device
 
 ## HDF5 files
 
 ::: torchms.data.hdf5
 
-## Loaders
-
-::: torchms.data.auto
-
-::: torchms.data.loader
+## Datasets in memory
 
 ::: torchms.data.memory
 

@@ -17,8 +17,8 @@ from torchms.data import (
     Structures,
     auto_loader,
 )
-from torchms.data import sources as sources_module
-from torchms.data.selection import Branch, Leaf, Node, Split
+from torchms.data.loader import sources as sources_module
+from torchms.data.loader import Branch, Leaf, Node, Split
 
 N = 40
 

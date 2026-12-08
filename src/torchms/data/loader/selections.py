@@ -1,6 +1,6 @@
 """Selections of a dataset, and the JSON file which keeps them.
 
-They are made by a pipeline, see torchms.data.selection.
+They are made by a pipeline, see torchms.data.loader.
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ class Selections:
 
         Examples:
             >>> from torchms.data.batching import Structures
-            >>> from torchms.data.selection import Leaf, Split
+            >>> from torchms.data.loader import Leaf, Split
             >>> dataset = InMemoryDataset(Structures.collate([Structures.water()] * 10))
             >>> split = Split((0.8, 0.2), children=(Leaf("train"), Leaf("test")))
             >>> test = split.select(dataset, cache=False, device="cpu").subset("test")

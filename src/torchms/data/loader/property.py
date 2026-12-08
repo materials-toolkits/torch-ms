@@ -2,7 +2,7 @@
 
 StandardSplit gives back the published split of a benchmark, Unique the
 structures without their duplicates, CoreMofVariant a variant of CoRE MOF.
-See torchms.data.selection.
+See torchms.data.loader.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import torch
 from jaxtyping import Bool
 
 from torchms.data.batching import Structures
-from torchms.data.selection.node import Node
+from torchms.data.loader.node import Node
 
 
 @dataclass(frozen=True)
@@ -31,7 +31,7 @@ class ByProperty(Node):
             one per child.
 
     Examples:
-        >>> from torchms.data.selection import Leaf
+        >>> from torchms.data.loader import Leaf
         >>> node = ByProperty("source", children=(Leaf("crystals"), Leaf("molecules")))
         >>> structures = Structures.collate(
         ...     [Structures.diamond(), Structures.water(), Structures.diamond()]
@@ -113,7 +113,7 @@ class StandardSplit(ByProperty):
         values: None, the parts in their order.
 
     Examples:
-        >>> from torchms.data.selection import Leaf
+        >>> from torchms.data.loader import Leaf
         >>> StandardSplit(children=(Leaf("train"), Leaf("test"))).routes()["test"]
         ("StandardSplit(name='split', values=None)[1]",)
     """
@@ -137,7 +137,7 @@ class Unique(Node):
     ```
 
     Examples:
-        >>> from torchms.data.selection import Leaf
+        >>> from torchms.data.loader import Leaf
         >>> structures = Structures.collate([Structures.diamond()] * 3)
         >>> structures.properties["unique"] = torch.tensor([1.0, 0.0, 1.0])
         >>> Unique(children=(Leaf("unique"),)).assign(structures)
@@ -172,7 +172,7 @@ class CoreMofVariant(Node):
         VARIANTS: The variants, in the order of the values of the property.
 
     Examples:
-        >>> from torchms.data.selection import Leaf
+        >>> from torchms.data.loader import Leaf
         >>> structures = Structures.collate([Structures.diamond()] * 3)
         >>> structures.properties["variant"] = torch.tensor([0.0, 1.0, 1.0])
         >>> CoreMofVariant("fsr", children=(Leaf("fsr"),)).assign(structures)

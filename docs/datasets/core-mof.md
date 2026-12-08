@@ -13,7 +13,7 @@ In `fsr` the solvent bound to the metals is kept. Most structures of `fsr` are a
 with the same name up to its suffix.
 
 ```{.python notest}
-from torchms.data.selection import Branch, CoreMofVariant, Leaf
+from torchms.data.loader import Branch, CoreMofVariant, Leaf
 
 # the file holds both variants, 19,081 structures: keep one
 variants = Branch(children=(
@@ -72,7 +72,7 @@ at most 500 atoms.
 
 ```{.python notest}
 from torchms.data import Filter
-from torchms.data.selection import CoreMofVariant, Keep, Leaf
+from torchms.data.loader import CoreMofVariant, Keep, Leaf
 
 pipeline = CoreMofVariant("asr", children=(
     Keep(Filter(equal={"disorder": 0}, max_atoms=500), children=(Leaf("asr"),)),

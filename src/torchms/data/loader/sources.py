@@ -1,34 +1,10 @@
-"""auto_loader: loaders of datasets, each with its pipeline, fitted to the hardware.
+"""What auto_loader is given: sources, each with its pipeline, and sets of loaders.
 
 A source is a dataset, a published name, a file or a dataset object, with the
-pipeline of selections it goes through (torchms.data.selection). A set is a
-loader: the parts of sources it is made of, and its own batch size,
-transform and augmentations. A part is named "<source>/<leaf>", a source and
-a selection of its pipeline; a source without pipeline is named alone.
-
-```python
-# one dataset, by its name or the path of its file: one loader
-loader = auto_loader("mp-20", LoaderSet(128, transform=AddRadiusGraph(5.0)))
-
-# several datasets, and a loader per set
-loaders = auto_loader(
-    [Source("mp-20", split), Source("zinc250k")],   # leaves train, val, test
-    {
-        "train": LoaderSet(
-            batch_size=128,
-            ratio={"mp-20/train": 0.5, "zinc250k": 0.5},
-            transform=AddRadiusGraph(5.0),
-            shuffle=True,
-        ),
-        "val": LoaderSet(batch_size=512, parts=["mp-20/val"]),
-    },
-)
-loaders["train"], loaders["val"]
-```
-
-The hardware is detected once, where the datasets live (GPU, RAM or file) is
-decided for all the sets together, and a structure given to two sets is an
-error.
+pipeline of selections it goes through. A set is a loader: the parts of sources
+it is made of, and its own batch size, transform and augmentations. A part is
+named "<source>/<leaf>", a source and a selection of its pipeline; a source
+without pipeline is named alone. See auto_loader.
 """
 
 from __future__ import annotations
@@ -38,28 +14,23 @@ import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, overload
+from typing import Any
 
 import torch
 
-from torchms.data.auto import (
-    AutoLoader,
-    DatasetLike,
-    Hardware,
+from torchms.data.datasets import DatasetLike, resolve_source
+from torchms.data.hdf5 import HDF5Dataset
+from torchms.data.loader.config import (
     LoaderConfig,
     Storage,
     Transform,
     auto_config,
     dataset_size,
-    detect_config,
-    detect_hardware,
-    resolve_source,
-    resolve_sources,
 )
-from torchms.data.hdf5 import HDF5Dataset
+from torchms.data.loader.hardware import Hardware
+from torchms.data.loader.node import Node
+from torchms.data.loader.selections import Dataset
 from torchms.data.memory import Epoch, InMemoryDataset
-from torchms.data.selection.node import Node
-from torchms.data.selection.selections import Dataset
 
 # between the name of a source and the name of a selection of its pipeline
 SEPARATOR = "/"
@@ -514,165 +485,3 @@ class LoaderSet:  # pylint: disable=too-many-instance-attributes
         largest = max(loader.batch_size for loader in sets.values())
 
         return auto_config(n_structures, size, largest, hardware).storage
-
-    def loader(
-        self,
-        parts: Sequence[Part],
-        storage: Storage,
-        hardware: Hardware,
-        probe: bool = True,
-    ) -> AutoLoader:
-        """The loader of the set, from its parts.
-
-        Args:
-            parts: The parts of the set, in its order.
-            storage: Where the datasets live, if the set has no config.
-            hardware: What the loader can use.
-            probe: If True, the size of the large batches is measured.
-        """
-        where = storage if self.config is None else self.config.storage
-
-        dataset: Any
-        if len(parts) == 1 and self.ratio is None and where == "file":
-            # one part read from its file
-            dataset = parts[0].dataset
-        else:
-            dataset = resolve_sources(
-                [part.dataset for part in parts],
-                self.batch_size,
-                hardware,
-                where,
-                counts=None if self.ratio is None else self.counts(),
-                epoch=self.epoch,
-                names=[part.key for part in parts],
-            )
-
-        config = self.config
-        if config is None:
-            config = detect_config(
-                dataset, self.batch_size, hardware, self.transform if probe else None
-            )
-
-        return AutoLoader(
-            dataset,
-            config,
-            hardware,
-            transform=self.transform,
-            augment=self.augment,
-            shuffle=self.shuffle,
-            drop_last=self.drop_last,
-            generator=self.generator,
-        )
-
-
-Sources = str | os.PathLike | Source | Sequence[str | os.PathLike | Source]
-
-
-@overload
-def auto_loader(
-    sources: Sources,
-    sets: LoaderSet,
-    *,
-    device: torch.device | str | None = None,
-    probe: bool = True,
-) -> AutoLoader: ...
-
-
-@overload
-def auto_loader(
-    sources: Sources,
-    sets: Mapping[str, LoaderSet],
-    *,
-    device: torch.device | str | None = None,
-    probe: bool = True,
-) -> dict[str, AutoLoader]: ...
-
-
-@overload
-def auto_loader(
-    sources: Sources,
-    sets: Sequence[LoaderSet],
-    *,
-    device: torch.device | str | None = None,
-    probe: bool = True,
-) -> list[AutoLoader]: ...
-
-
-def auto_loader(
-    sources: Sources,
-    sets: LoaderSet | Sequence[LoaderSet] | Mapping[str, LoaderSet],
-    *,
-    device: torch.device | str | None = None,
-    probe: bool = True,
-) -> AutoLoader | list[AutoLoader] | dict[str, AutoLoader]:
-    """Loaders of datasets configured for the hardware at hand.
-
-    Detects the CPU cores, the RAM and the GPU, chooses where the datasets
-    live, the size of the batches the graphs are built on and the number of
-    workers, and gives the batches on the device with their graphs.
-
-    Args:
-        sources: One dataset, by the name of a published dataset ("mp-20") or
-            the path of an HDF5 file. Or a Source, a dataset with the
-            pipeline of selections it goes through, or a dataset object
-            named, Source(dataset, name="mine"). Or a list of them, for
-            several datasets.
-        sets: The loaders to make: a LoaderSet, a list or a dict of them,
-            each with the parts of sources it takes ("mp-20/train"), in fixed
-            shares in every batch or one after the other, and its own batch
-            size, transform and augmentations.
-        device: Device of the batches. By default the one of the config of a
-            set, or the GPU if there is one.
-        probe: If True and there is a GPU, the size of the large batches is
-            measured on a sample, in about a second. If False it comes from
-            the size of the memory of the GPU.
-
-    Returns:
-        The loaders in the shape of sets: a loader for a LoaderSet, a list in
-        the order of a list, a dict by the names of a dict. A loader is
-        iterated once per epoch; its config says what was chosen and why.
-
-    Raises:
-        KeyError: If a source is neither a file nor a published dataset, or
-            a part names an unknown source or selection.
-        TypeError: If a dataset object is given without Source, or sets are
-            not LoaderSets.
-        ValueError: If a dataset has a transform, if two sources have the
-            same name, if a structure is given to two sets, or if the
-            datasets of a set do not fit together in memory.
-
-    Examples:
-        >>> import tempfile
-        >>> from torchms.data.batching import Structures
-        >>> from torchms.graph.transforms import AddRadiusGraph
-        >>> batch = Structures.collate([Structures.diamond(), Structures.zincblende()])
-        >>> with tempfile.TemporaryDirectory() as directory:
-        ...     file = os.path.join(directory, "structures.hdf5")
-        ...     HDF5Dataset.from_structures(file, [batch] * 5)
-        ...     loader = auto_loader(
-        ...         file, LoaderSet(4, transform=AddRadiusGraph(3.0)), device="cpu"
-        ...     )
-        ...     len(loader), [len(s.graph.num_edges) for s in loader]
-        (3, [4, 4, 2])
-    """
-    listed = Source.listed(sources)
-    named = LoaderSet.named(sets)
-
-    if device is None:
-        configs = [loader.config for loader in named.values() if loader.config]
-        device = configs[0].device if len(configs) > 0 else None
-    hardware = detect_hardware(device)
-
-    parts = LoaderSet.resolve(listed, named)
-    storage = LoaderSet.storage(parts, named, hardware)
-    loaders = {
-        set_name: loader.loader(parts[set_name], storage, hardware, probe)
-        for set_name, loader in named.items()
-    }
-
-    if isinstance(sets, LoaderSet):
-        return loaders["set"]
-    if isinstance(sets, Mapping):
-        return loaders
-
-    return list(loaders.values())

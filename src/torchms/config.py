@@ -3,7 +3,7 @@
 The configurations of torchms are frozen dataclasses: the content of a file is
 built into one with _build, which checks the fields and the type of each value.
 The pretrained models (torchms.models.estimator.config) and the pipelines of
-selections (torchms.data.selection) are read this way.
+selections (torchms.data.loader) are read this way.
 
 This module imports nothing from torchms: any part of it can use it.
 """

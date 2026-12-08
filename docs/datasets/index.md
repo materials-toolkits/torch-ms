@@ -54,7 +54,7 @@ page of each dataset has the others and what they keep.
 
 ```{.python notest}
 from torchms.data import Filter, LoaderSet, Source, auto_loader
-from torchms.data.selection import Keep, Leaf
+from torchms.data.loader import Keep, Leaf
 
 pipeline = Keep(Filter(equal={"uncharacterized": 0}), children=(Leaf("kept"),))
 loader = auto_loader(Source("qm9", pipeline), LoaderSet(128, parts=["qm9/kept"]))

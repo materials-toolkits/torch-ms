@@ -2,7 +2,7 @@
 
 A condition is a frozen dataclass called on the structures of a batch, which
 gives the mask of the structures kept. It is given to the node Keep of a
-pipeline (torchms.data.selection), which keeps the selections it makes, and
+pipeline (torchms.data.loader), which keeps the selections it makes, and
 Filter to the preprocessing of CIF files.
 
 A condition of your own is written the same way:

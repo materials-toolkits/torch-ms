@@ -16,8 +16,8 @@ from torchms.data import (
     auto_loader,
     mix,
 )
-from torchms.data import auto
-from torchms.data.selection import Keep, Leaf, Split
+from torchms.data.loader import config as loader_config
+from torchms.data.loader import Keep, Leaf, Split
 from torchms.graph.transforms import AddRadiusGraph
 
 
@@ -280,7 +280,7 @@ class TestAutoLoader:
                 files, batch_size=8, ratio={"crystals": 2, "molecules": 2}
             )
 
-        monkeypatch.setattr(auto, "RAM_SHARE", 0.0)
+        monkeypatch.setattr(loader_config, "RAM_SHARE", 0.0)
         with pytest.raises(ValueError, match="do not fit"):
             self.train_loader(
                 files, batch_size=8, ratio={"crystals": 2, "molecules": 6}

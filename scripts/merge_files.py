@@ -1,7 +1,7 @@
 """Build all.hdf5, the one file of each dataset published in several files.
 
 What the other files held becomes a property of the structures, which a
-pipeline of torchms.data.selection gives back (DatasetAlias.given_by):
+pipeline of torchms.data.loader gives back (DatasetAlias.given_by):
 
 * Merge, for StandardSplit and CoreMofVariant: the files (train, val and test
   of mp-20, asr and fsr of core-mof) are written one after the other in
@@ -34,7 +34,7 @@ import torch
 from torchms.data.batching import Structures
 from torchms.data.datasets import DATASETS, DatasetAlias
 from torchms.data.hdf5 import PROPERTIES_GROUP, HDF5Dataset
-from torchms.data.selection import CoreMofVariant
+from torchms.data.loader import CoreMofVariant
 
 # structures read at once: alex-mp-20 has 675,204
 CHUNK = 50_000

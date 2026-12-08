@@ -7,7 +7,7 @@ From a name to the batches of a training, in the order of this page:
 
 ```{.python notest}
 from torchms.data import Filter, LoaderSet, Source, auto_loader
-from torchms.data.selection import Keep, Leaf, Split, Unique
+from torchms.data.loader import Keep, Leaf, Split, Unique
 from torchms.graph.transforms import AddRadiusGraph
 
 # 1. a pipeline of selections: without the failed calculations, one structure per group of
@@ -183,14 +183,14 @@ How it chooses, how to change one of its choices, and the pieces to build a load
 
 ## Selecting structures: pipelines
 
-A pipeline of selections (`torchms.data.selection`) says which structures of a dataset are
+A pipeline of selections (`torchms.data.loader`) says which structures of a dataset are
 used, and how they are split. It is made of nodes, each one given a selection of structures
 and giving a part of it to each of its children; a `Leaf` names the selection given to it.
 `select` takes the name of a dataset, a file or a dataset, and gives the selections by name:
 
 ```{.python notest}
 from torchms.data import Filter
-from torchms.data.selection import Keep, Leaf, Split
+from torchms.data.loader import Keep, Leaf, Split
 
 pipeline = Keep(Filter(equal={"uncharacterized": 0}), children=(
     Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test"))),
@@ -222,7 +222,7 @@ own.
 
 ```{.python notest}
 from torchms.data import Filter
-from torchms.data.selection import Keep, Leaf
+from torchms.data.loader import Keep, Leaf
 
 small = Keep(Filter(max_atoms=500, equal={"disorder": 0}), children=(Leaf("small"),))
 small.select("core-mof").subset("small")
@@ -327,14 +327,14 @@ A node is the import path of its class with its settings and its children, a con
 import path of its class with the settings which differ from their defaults:
 
 ```yaml
-torchms.data.selection.node.Keep:
+torchms.data.loader.node.Keep:
   condition:
     torchms.data.filters.Filter:
       maximum: {total_energy: 0.0}
   children:
-    - torchms.data.selection.property.Unique:
+    - torchms.data.loader.property.Unique:
         children:
-          - torchms.data.selection.split.Split:
+          - torchms.data.loader.split.Split:
               fractions: [0.8, 0.1, 0.1]
               seed: 0
               children: [train, val, test]
@@ -364,7 +364,7 @@ The training, validation and test sets of perov-5, carbon-24, mp-20, mpts-52 and
 the ones their results are reported on. A child per part, in their order:
 
 ```{.python notest}
-from torchms.data.selection import Leaf, StandardSplit
+from torchms.data.loader import Leaf, StandardSplit
 
 split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
 selections = split.select("mp-20")
@@ -388,7 +388,7 @@ OQMD and LeMat-Bulk hold structures which are the same material computed several
 made):
 
 ```{.python notest}
-from torchms.data.selection import Leaf, Split, Unique
+from torchms.data.loader import Leaf, Split, Unique
 
 unique = Unique(children=(Leaf("unique"),))
 unique.select("lematerial").subset("unique")       # 4,927,038 of 5,335,299
@@ -408,7 +408,7 @@ you want before anything else.
 
 ```{.python notest}
 from torchms.data import Filter
-from torchms.data.selection import Branch, CoreMofVariant, Keep, Leaf
+from torchms.data.loader import Branch, CoreMofVariant, Keep, Leaf
 
 asr = CoreMofVariant("asr", children=(
     Keep(Filter(max_atoms=500), children=(Leaf("asr"),)),
@@ -431,7 +431,7 @@ of MP-20 with QM9 split at random, and the molecules of ZINC250k in training onl
 ```{.python notest}
 from torchms.data import Filter, LoaderSet, Source, auto_loader
 from torchms.data.augmentation import LatticeRotation
-from torchms.data.selection import Keep, Leaf, Split, StandardSplit
+from torchms.data.loader import Keep, Leaf, Split, StandardSplit
 from torchms.graph.transforms import AddRadiusGraph
 
 split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))

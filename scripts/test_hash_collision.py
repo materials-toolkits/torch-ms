@@ -24,7 +24,7 @@ from torchms.graph.atomic_radius import atomic_radius
 from torch.utils.data import DataLoader
 
 from torchms.data.batching import Structures
-from torchms.data.selection import Leaf, Unique
+from torchms.data.loader import Leaf, Unique
 from torchms.graph.atomic_radius import atomic_radius
 
 lematerial = load_dataset("lematerial")

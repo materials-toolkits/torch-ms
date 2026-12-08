@@ -47,7 +47,7 @@ also drops the four structures without energy above the hull.
 
 ```{.python notest}
 from torchms.data import Filter
-from torchms.data.selection import Keep, Leaf
+from torchms.data.loader import Keep, Leaf
 
 pipeline = Keep(Filter(max_energy_above_hull=0.1), children=(Leaf("stable"),))
 stable = pipeline.select("materials-project").subset("stable")

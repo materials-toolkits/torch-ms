@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Iterator, Sized
 
 import torch
 
-from .batching import Structures
+from torchms.data.batching import Structures
 
 
 class OnDevice:

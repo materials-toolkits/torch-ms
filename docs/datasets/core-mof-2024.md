@@ -13,7 +13,7 @@ the earlier version of the database.
 | `ncr`, 3, not computation-ready | 1,826 | 849,226 | 10 to 11,696, median 240 |
 
 ```{.python notest}
-from torchms.data.selection import Branch, CoreMofVariant, Leaf
+from torchms.data.loader import Branch, CoreMofVariant, Leaf
 
 # the file holds the four variants, 4,488 structures: keep one
 variants = Branch(children=(
@@ -79,7 +79,7 @@ The source already removed what it judged unfit from these variants.
 
 ```{.python notest}
 from torchms.data import Filter
-from torchms.data.selection import CoreMofVariant, Keep, Leaf
+from torchms.data.loader import CoreMofVariant, Keep, Leaf
 
 pipeline = CoreMofVariant("asr", children=(
     Keep(Filter(max_atoms=500), children=(Leaf("asr"),)),

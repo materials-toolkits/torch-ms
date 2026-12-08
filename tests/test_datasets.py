@@ -77,7 +77,7 @@ def test_a_published_file_writes_its_pipeline(name, pipeline):
 def test_the_pipelines_of_the_registry_run():
     # pylint: disable=import-outside-toplevel
     import torchms.data as data
-    import torchms.data.selection as selection
+    import torchms.data.loader as selection
 
     names = {**vars(data), **vars(selection)}
     for alias in DATASETS.values():

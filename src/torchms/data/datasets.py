@@ -26,7 +26,7 @@ auto_loader.
 
 The name is all a dataset needs: auto_loader("mp-20", LoaderSet(128)) gives
 its batches,
-and a pipeline of torchms.data.selection selects from it,
+and a pipeline of torchms.data.loader selects from it,
 pipeline.select("mp-20"). Both download it on the first call.
 
 What a dataset was published in, several files, is a property of its
@@ -35,7 +35,7 @@ structure of lematerial is kept without its duplicates, the variant of a
 structure of core-mof. A pipeline gives each one back:
 
 ```python
-from torchms.data.selection import Leaf, StandardSplit
+from torchms.data.loader import Leaf, StandardSplit
 
 split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
 train = split.select("mp-20").subset("train")
@@ -54,12 +54,13 @@ auto_loader as Source(dataset, name="mp-20").
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Any, Callable, ClassVar
 
-
 from torchms.data.batching import Structures
 from torchms.data.hdf5 import HDF5Dataset
+from torchms.data.memory import InMemoryDataset
 
 HUB_URL = "https://huggingface.co/datasets"
 
@@ -78,7 +79,7 @@ class DatasetAlias:
             gives back: in the order of the values of its property for
             StandardSplit and CoreMofVariant. Empty for a dataset published
             in one file.
-        given_by: The node of torchms.data.selection which gives them back,
+        given_by: The node of torchms.data.loader which gives them back,
             reading the property: "StandardSplit", "Unique" or
             "CoreMofVariant". Empty for a dataset published in one file.
         FILE: The file of every dataset in its repository.
@@ -254,7 +255,7 @@ def resolve(name: str) -> tuple[str, str]:
     if file in alias.files:
         raise KeyError(
             f'{key} is published as one file: "{file}" is given by the pipeline '
-            f'{alias.pipeline(file)}.select("{key}"), see torchms.data.selection '
+            f'{alias.pipeline(file)}.select("{key}"), see torchms.data.loader '
             "and the page of the dataset"
         )
     if file not in ("", "all"):
@@ -305,3 +306,53 @@ def load_dataset(
     """
     repo_id, filename = resolve(name)
     return HDF5Dataset.from_hub(repo_id, filename, transform=transform, **kwargs)
+
+
+# a published dataset by its name, a file or a dataset
+DatasetLike = str | os.PathLike | HDF5Dataset | InMemoryDataset
+
+
+def resolve_source(source: DatasetLike, **hub: Any) -> HDF5Dataset | InMemoryDataset:
+    """Dataset of a source: a published dataset, a file or a dataset.
+
+    Args:
+        source: Name of a published dataset ("mp-20"), path of an HDF5 file,
+            or a dataset without transform.
+        **hub: Forwarded to huggingface_hub.hf_hub_download for a published
+            dataset (revision, token, cache_dir, ...).
+
+    Returns:
+        The dataset of the source. A published dataset is downloaded on the
+        first call.
+
+    Raises:
+        KeyError: If the source is neither a file nor a published dataset.
+        ValueError: If the dataset has a transform.
+        TypeError: If arguments of Hugging Face are given with a file or a
+            dataset, which they would not change.
+    """
+    dataset: HDF5Dataset | InMemoryDataset
+
+    is_name = not isinstance(source, (HDF5Dataset, InMemoryDataset)) and not (
+        os.path.isfile(source)
+    )
+    if len(hub) > 0 and not is_name:
+        raise TypeError(
+            f"unexpected arguments {sorted(hub)}: the other arguments are given to "
+            "Hugging Face, for a published dataset given by its name"
+        )
+
+    if isinstance(source, (HDF5Dataset, InMemoryDataset)):
+        if source.transform is not None:
+            raise ValueError(
+                "the dataset has a transform: give it to auto_loader instead, as "
+                "augment or transform, which runs it where it is fastest"
+            )
+
+        dataset = source
+    elif os.path.isfile(source):
+        dataset = HDF5Dataset(source)
+    else:
+        dataset = load_dataset(os.fspath(source), **hub)
+
+    return dataset

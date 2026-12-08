@@ -1,6 +1,6 @@
 """Split: a random split of a selection, in training, validation and test sets.
 
-See torchms.data.selection.
+See torchms.data.loader.
 """
 
 from __future__ import annotations
@@ -10,9 +10,9 @@ from dataclasses import dataclass
 import torch
 from jaxtyping import Int
 
-from torchms.data.auto import LoaderConfig
-from torchms.data.selection.node import Dataset, Node
-from torchms.data.selection.selections import Selection
+from torchms.data.loader.config import LoaderConfig
+from torchms.data.loader.node import Dataset, Node
+from torchms.data.loader.selections import Selection
 
 
 @dataclass(frozen=True)
@@ -33,7 +33,7 @@ class Split(Node):
         seed: Seed of the random order of the structures.
 
     Examples:
-        >>> from torchms.data.selection import Leaf
+        >>> from torchms.data.loader import Leaf
         >>> split = Split((0.8, 0.2), children=(Leaf("train"), Leaf("test")))
         >>> split.routes()["test"]
         ('Split(fractions=(0.8, 0.2), seed=0)[1]',)

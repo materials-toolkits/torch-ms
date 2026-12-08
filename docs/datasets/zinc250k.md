@@ -67,7 +67,7 @@ The four labels (`total_energy`, `band_gap`, ...) are `NaN`.
 
 ```{.python notest}
 from torchms.data import Filter
-from torchms.data.selection import Keep, Leaf
+from torchms.data.loader import Keep, Leaf
 
 pipeline = Keep(Filter(equal={"mmff_converged": 1}), children=(Leaf("converged"),))
 converged = pipeline.select("zinc250k").subset("converged")
