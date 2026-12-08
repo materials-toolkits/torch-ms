@@ -350,6 +350,41 @@ torchms.data.loader.node.Keep:
 
 Loading a pipeline imports the modules it names: load trusted files only.
 
+A `Source` takes the path of the file in place of the pipeline. Here a file of your own,
+`my_structures.hdf5`, with the pipeline `pipeline.yaml`:
+
+```yaml
+torchms.data.loader.node.Keep:
+  condition:
+    torchms.data.filters.Filter:
+      max_atoms: 64
+  children:
+    - torchms.data.loader.split.Split:
+        fractions: [0.8, 0.1, 0.1]
+        seed: 0
+        children: [train, val, test]
+```
+
+```{.python notest}
+from torchms.data import LoaderSet, Source, auto_loader
+from torchms.graph.transforms import AddRadiusGraph
+
+train, val = auto_loader(
+    Source("my_structures.hdf5", "pipeline.yaml"),
+    [
+        LoaderSet(128, parts=["my_structures/train"], transform=AddRadiusGraph(5.0), shuffle=True),
+        LoaderSet(512, parts=["my_structures/val"], transform=AddRadiusGraph(5.0)),
+    ],
+)
+```
+
+The parts are named after the stem of the file, `my_structures`, or after the name given,
+`Source("my_structures.hdf5", "pipeline.yaml", name="data")`. The selections are kept next to
+the file, in `my_structures.selections.<digest>.json`: a changed pipeline has another digest,
+and its selections are computed again. The script
+[`examples/pipeline_from_file`](https://github.com/materials-toolkits/torch-ms/tree/main/examples/pipeline_from_file)
+runs this example, on your file or on example structures.
+
 ## Published files
 
 Every dataset is one file. What its source published as several files is a property of its
