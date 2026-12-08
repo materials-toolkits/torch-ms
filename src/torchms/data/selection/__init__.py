@@ -16,6 +16,10 @@ The nodes are:
 * Branch: the whole selection to every child, without reading it;
 * Split: a random part of the selection to each child, in given fractions,
   without reading it: training, validation and test sets for instance;
+* ByProperty: each structure to the child of the value of one of its
+  properties;
+* StandardSplit: the published split of a dataset merged from its parts,
+  mp-20/all for instance, by its property "split";
 * Leaf: no child, names the selection given to it, which Node.select returns.
 
 A new behaviour is a subclass of Node or of Filter, with its own assign.
@@ -31,6 +35,17 @@ pipeline = SomeFilter(children=(
 # kept in mp-20.selections.<digest>.json, next to mp-20.hdf5
 selections = pipeline.select(HDF5Dataset("mp-20.hdf5"))
 selections["train"]  # indices of structures of the dataset
+```
+
+The datasets published in parts, mp-20 for instance, have a merged file, "all",
+whose structures know their part: StandardSplit gives back the published
+split, after the same filter for every part:
+
+```python
+dataset = load_dataset("mp-20/all")
+pipeline = MaxAtoms(12, children=(
+    StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test"))),
+))
 ```
 
 The pipeline is computed node by node: a node goes through all the structures
@@ -78,19 +93,23 @@ The modules of the package:
 
 * node: Node, the base of the nodes, with Leaf, Branch and Filter;
 * split: Split;
+* property: ByProperty, StandardSplit;
 * selections: Selection and Selections, the selections and their file.
 """
 
 from torchms.data.selection.node import Branch, Filter, Leaf, Node
+from torchms.data.selection.property import ByProperty, StandardSplit
 from torchms.data.selection.selections import Selection, Selections
 from torchms.data.selection.split import Split
 
 __all__ = [
     "Branch",
+    "ByProperty",
     "Filter",
     "Leaf",
     "Node",
     "Selection",
     "Selections",
     "Split",
+    "StandardSplit",
 ]

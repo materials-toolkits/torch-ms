@@ -17,6 +17,10 @@ crystals and tested on newer ones.
 dataset = load_dataset("mpts-52", "train")
 ```
 
+The split `all` holds every part in one file, each structure with the property `split`:
+0 for `train`, 1 for `val` and 2 for `test`. Filter the whole dataset, then give the parts back with `StandardSplit`, see
+[The published split](../guide/datasets.md#the-published-split).
+
 The weights `crystalflow-csp-mpts52` of [CrystalFlow](../models/crystalflow.md) and
 `diffcsp-pp-mpts52` of [DiffCSP++](../models/diffcsp_pp.md) were trained on it.
 

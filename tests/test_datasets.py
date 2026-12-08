@@ -17,16 +17,16 @@ from torchms.data.datasets import (
 
 def test_available_datasets():
     assert available_datasets() == {
-        "alex-mp-20": ("train", "val"),
-        "carbon-24": ("train", "val", "test"),
+        "alex-mp-20": ("train", "val", "all"),
+        "carbon-24": ("train", "val", "test", "all"),
         "core-mof": ("asr", "fsr"),
         "core-mof-2024": ("asr", "fsr", "ion", "ncr"),
         "lematerial": ("all", "unique"),
         "materials-project": ("all",),
-        "mp-20": ("train", "val", "test"),
-        "mpts-52": ("train", "val", "test"),
+        "mp-20": ("train", "val", "test", "all"),
+        "mpts-52": ("train", "val", "test", "all"),
         "oqmd": ("all", "unique"),
-        "perov-5": ("train", "val", "test"),
+        "perov-5": ("train", "val", "test", "all"),
         "qm9": ("all",),
         "qmof": ("all",),
         "zinc250k": ("all",),
@@ -63,11 +63,23 @@ def test_resolve(name, split, expected):
     assert resolve(name, split) == expected
 
 
+def test_parts_of_a_merged_dataset():
+    assert resolve("mp-20/all") == ("materials-toolkits/mp-20", "all.hdf5")
+    assert DATASETS["mp-20"].parts == ("train", "val", "test")
+    assert DATASETS["alex-mp-20"].parts == ("train", "val")
+    assert DATASETS["oqmd"].parts == ()
+
+    for alias in DATASETS.values():
+        # the parts are splits, merged in all
+        assert set(alias.parts) <= set(alias.splits)
+        assert len(alias.parts) == 0 or "all" in alias.splits
+
+
 def test_resolve_errors():
     with pytest.raises(KeyError, match="unknown dataset"):
         resolve("mp-21")
     with pytest.raises(KeyError, match="unknown split"):
-        resolve("mp-20", "all")
+        resolve("mp-20", "unique")
     with pytest.raises(KeyError, match="unknown split"):
         resolve("oqmd/train")
     with pytest.raises(ValueError, match="twice"):

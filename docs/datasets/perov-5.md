@@ -14,6 +14,10 @@ Castelli et al. (2012).
 dataset = load_dataset("perov-5", "train")
 ```
 
+The split `all` holds every part in one file, each structure with the property `split`:
+0 for `train`, 1 for `val` and 2 for `test`. Filter the whole dataset, then give the parts back with `StandardSplit`, see
+[The published split](../guide/datasets.md#the-published-split).
+
 ## Labels
 
 | Field | Source column | Note |

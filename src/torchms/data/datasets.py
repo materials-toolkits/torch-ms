@@ -4,11 +4,11 @@ Each dataset has a name and one HDF5 file per split:
 
 | Name | Repository | Splits |
 |---|---|---|
-| perov-5 | materials-toolkits/perov-5 | train, val, test |
-| carbon-24 | materials-toolkits/carbon-24 | train, val, test |
-| mp-20 | materials-toolkits/mp-20 | train, val, test |
-| mpts-52 | materials-toolkits/mpts-52 | train, val, test |
-| alex-mp-20 | materials-toolkits/alex-mp-20 | train, val |
+| perov-5 | materials-toolkits/perov-5 | train, val, test, all |
+| carbon-24 | materials-toolkits/carbon-24 | train, val, test, all |
+| mp-20 | materials-toolkits/mp-20 | train, val, test, all |
+| mpts-52 | materials-toolkits/mpts-52 | train, val, test, all |
+| alex-mp-20 | materials-toolkits/alex-mp-20 | train, val, all |
 | materials-project | materials-toolkits/materials-project | all |
 | oqmd | materials-toolkits/oqmd | all, unique |
 | lematerial | materials-toolkits/lematerial | all, unique |
@@ -24,6 +24,12 @@ all have the same format and can be loaded together, see auto_loader.
 
 The default split of a dataset is its first one. A split can be given with the
 name, as "mp-20/test".
+
+The first five are published in parts, a training, a validation and a test
+set, and merged in all: each structure of all has the property "split", the
+position of its part in DatasetAlias.parts. StandardSplit gives the parts back
+(see torchms.data.selection), after a filter of the whole dataset for
+instance.
 
 ```python
 from torchms.data import load_dataset
@@ -57,48 +63,57 @@ class DatasetAlias:
         description: Content of the dataset.
         license: License of the data, None when it is the one of its source,
             given on the page of the dataset.
+        parts: The splits which are parts of the dataset, merged in the split
+            "all", in the order of the values of its property "split". Empty
+            for a dataset which is not published in parts.
     """
 
     repo_id: str
     splits: tuple[str, ...]
     description: str
     license: str | None = None
+    parts: tuple[str, ...] = ()
 
 
-_CDVAE_SPLITS = ("train", "val", "test")
+_CDVAE_PARTS = ("train", "val", "test")
 
 DATASETS: dict[str, DatasetAlias] = {
     "perov-5": DatasetAlias(
         "materials-toolkits/perov-5",
-        _CDVAE_SPLITS,
+        (*_CDVAE_PARTS, "all"),
         "18,928 perovskites with 5 atoms (CDVAE): formation energy, band gap",
+        parts=_CDVAE_PARTS,
     ),
     "carbon-24": DatasetAlias(
         "materials-toolkits/carbon-24",
-        _CDVAE_SPLITS,
+        (*_CDVAE_PARTS, "all"),
         "10,153 carbon structures with 6 to 24 atoms (CDVAE): total energy",
+        parts=_CDVAE_PARTS,
     ),
     "mp-20": DatasetAlias(
         "materials-toolkits/mp-20",
-        _CDVAE_SPLITS,
+        (*_CDVAE_PARTS, "all"),
         "45,229 structures of the Materials Project with at most 20 atoms (CDVAE): "
         "formation energy, energy above hull, band gap",
+        parts=_CDVAE_PARTS,
     ),
     "mpts-52": DatasetAlias(
         "materials-toolkits/mpts-52",
-        _CDVAE_SPLITS,
+        (*_CDVAE_PARTS, "all"),
         "40,476 experimental structures of the Materials Project with at most 52 "
         "atoms, split by the year of their first publication (MPTS-52, as "
         "released with DiffCSP): formation energy, energy above hull",
+        parts=_CDVAE_PARTS,
     ),
     "alex-mp-20": DatasetAlias(
         "materials-toolkits/alex-mp-20",
-        ("train", "val"),
+        ("train", "val", "all"),
         "675,204 structures of Alexandria and MP-20 with at most 20 atoms and at "
         "most 0.1 eV/atom above the hull, relaxed with PBE: the training set of "
         "MatterGen (Alex-MP-20); energy above hull, band gap; properties: space "
         "group, bulk moduli, magnetic density, HHI score",
         "CC BY 4.0",
+        parts=("train", "val"),
     ),
     "materials-project": DatasetAlias(
         "materials-toolkits/materials-project",

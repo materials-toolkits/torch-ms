@@ -45,11 +45,11 @@ Filtering and splitting are optional: a name can go straight to `auto_loader`.
 
 | Name | Kind | Splits (default first) | Structures | Page |
 |---|---|---|---|---|
-| `perov-5` | inorganic materials | `train`, `val`, `test` | 18,928 | [Perov-5](../datasets/perov-5.md) |
-| `carbon-24` | inorganic materials | `train`, `val`, `test` | 10,153 | [Carbon-24](../datasets/carbon-24.md) |
-| `mp-20` | inorganic materials | `train`, `val`, `test` | 45,229 | [MP-20](../datasets/mp-20.md) |
-| `mpts-52` | inorganic materials | `train`, `val`, `test` | 40,476 | [MPTS-52](../datasets/mpts-52.md) |
-| `alex-mp-20` | inorganic materials | `train`, `val` | 675,204 | [Alex-MP-20](../datasets/alex-mp-20.md) |
+| `perov-5` | inorganic materials | `train`, `val`, `test`, `all` | 18,928 | [Perov-5](../datasets/perov-5.md) |
+| `carbon-24` | inorganic materials | `train`, `val`, `test`, `all` | 10,153 | [Carbon-24](../datasets/carbon-24.md) |
+| `mp-20` | inorganic materials | `train`, `val`, `test`, `all` | 45,229 | [MP-20](../datasets/mp-20.md) |
+| `mpts-52` | inorganic materials | `train`, `val`, `test`, `all` | 40,476 | [MPTS-52](../datasets/mpts-52.md) |
+| `alex-mp-20` | inorganic materials | `train`, `val`, `all` | 675,204 | [Alex-MP-20](../datasets/alex-mp-20.md) |
 | `materials-project` | inorganic materials | `all` | 271,325 | [Materials Project](../datasets/materials-project.md) |
 | `oqmd` | inorganic materials | `all`, `unique` | 1,407,269 / 1,259,553 | [OQMD](../datasets/oqmd.md) |
 | `lematerial` | inorganic materials | `all`, `unique` | 5,335,299 / 4,927,038 | [LeMat-Bulk](../datasets/lematerial.md) |
@@ -65,6 +65,8 @@ Filtering and splitting are optional: a name can go straight to `auto_loader`.
   `KeyError` listing the valid ones.
 - The splits of a dataset are the ones of its source. A dataset with only `all` has none: make
   yours with [`Split`](#splitting-a-dataset).
+- The datasets published in parts, the first five, have their parts merged in `all` too:
+  [`StandardSplit`](#the-published-split) gives them back.
 - ZINC20 in 3D and the MOFs of the Cambridge Structural Database are not published: see
   [Datasets to build yourself](../datasets/local.md).
 
@@ -209,6 +211,30 @@ nothing; they are computed again when the code of the pipeline changed.
 !!! note "A split saved after a filter"
     The indices are positions in the dataset which was split. A split saved after a filter
     must be loaded after the same filter: the size of the dataset is checked, not the filter.
+
+### The published split
+
+The datasets published in parts, a training, a validation and a test set, have their parts
+merged in one file too, the split `all`. Each structure has the property `split`, the
+position of its part (0 for `train`, 1 for `val`, 2 for `test`), and `StandardSplit` gives
+the parts back. Filter the whole dataset once, the parts are filtered the same way:
+
+```{.python notest}
+from torchms.data import Filter, load_dataset
+from torchms.data.selection import Leaf, StandardSplit
+
+dataset = load_dataset("mp-20/all", filter=Filter(max_energy_above_hull=0.1))
+
+split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
+selections = split.select(dataset, cache="mp-20.selections.json")
+
+train = dataset.subset(selections["train"])
+```
+
+- `StandardSplit` has a child per part, in their order: two for `alex-mp-20`, which has no
+  test set. A structure whose part has no child raises an error, nothing is dropped.
+- It is a `ByProperty` on the property `split`: `ByProperty(name, values)` gives each
+  structure to the child of the value of one of its properties, of any dataset.
 
 ## Training: `auto_loader`
 

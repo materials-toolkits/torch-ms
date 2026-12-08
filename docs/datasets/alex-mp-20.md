@@ -20,6 +20,10 @@ atoms per structure, but for them.
 dataset = load_dataset("alex-mp-20", "train")
 ```
 
+The split `all` holds every part in one file, each structure with the property `split`:
+0 for `train` and 1 for `val`. Filter the whole dataset, then give the parts back with `StandardSplit`, see
+[The published split](../guide/datasets.md#the-published-split).
+
 The weights `mattergen-base` of [MatterGen](../models/mattergen.md) were trained on it, and
 its fine-tuned weights on its properties below.
 

@@ -20,6 +20,8 @@
 
 ::: torchms.data.selection.split
 
+::: torchms.data.selection.property
+
 ::: torchms.data.selection.selections
 
 ## HDF5 files

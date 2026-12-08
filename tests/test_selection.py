@@ -20,12 +20,14 @@ from torchms.config import InvalidConfig
 from torchms.data import HDF5Dataset, InMemoryDataset, LoaderConfig, Structures
 from torchms.data.selection import (
     Branch,
+    ByProperty,
     Filter,
     Leaf,
     Node,
     Selection,
     Selections,
     Split,
+    StandardSplit,
 )
 
 N = 30
@@ -708,3 +710,128 @@ class TestSplit:
 
         with pytest.raises(InvalidConfig, match="2 children, not 3"):
             Node.from_mapping(value)
+
+
+@pytest.fixture
+def merged(storage, tmp_path, structures):
+    """The structures with the part of a split they come from: number % 3."""
+    number = structures.properties["number"]
+    parted = dataclasses.replace(
+        structures, properties={"number": number, "split": number % 3}
+    )
+    if storage == "ram":
+        return InMemoryDataset(parted)
+
+    file = tmp_path / "all.hdf5"
+    HDF5Dataset.from_structures(file, parted)
+
+    return HDF5Dataset(file)
+
+
+def standard_split():
+    return StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
+
+
+class TestByProperty:
+    def test_the_published_split(self, merged, storage):
+        selections = run(merged, standard_split(), storage)
+
+        for part, name in enumerate(("train", "val", "test")):
+            assert selections[name].tolist() == list(range(part, N, 3))
+
+    def test_after_a_filter(self, merged, storage):
+        selections = run(merged, Multiple(2, children=(standard_split(),)), storage)
+
+        # the even numbers, in the part of their number
+        assert selections["train"].tolist() == [0, 6, 12, 18, 24]
+        assert selections["val"].tolist() == [4, 10, 16, 22, 28]
+        assert selections["test"].tolist() == [2, 8, 14, 20, 26]
+
+    def test_values_of_the_children(self, merged, storage):
+        root = Multiple(
+            2,
+            children=(
+                ByProperty(
+                    "split", (2.0, 0.0, 1.0), children=standard_split().children
+                ),
+            ),
+        )
+        selections = run(merged, root, storage)
+
+        assert selections["train"].tolist() == [2, 8, 14, 20, 26]
+
+    def test_another_property(self, dataset, storage):
+        root = Below(
+            3,
+            children=(
+                ByProperty(
+                    "number",
+                    (0.0, 2.0, 1.0),
+                    children=(Leaf("zero"), Leaf("two"), Leaf("one")),
+                ),
+                Leaf("rest"),
+            ),
+        )
+        selections = run(dataset, root, storage)
+
+        assert [selections[name].tolist() for name in ("zero", "one", "two")] == [
+            [0],
+            [1],
+            [2],
+        ]
+
+    def test_a_value_without_a_child(self, merged, storage):
+        root = StandardSplit(children=(Leaf("train"), Leaf("val")))
+
+        with pytest.raises(ValueError, match='of a batch have a value of "split"'):
+            run(merged, root, storage)
+
+    def test_a_structure_without_the_value(self, structures):
+        # NaN: the property of a structure saved without it
+        split = torch.zeros(N)
+        split[3] = float("nan")
+        structures.properties["split"] = split
+
+        with pytest.raises(ValueError, match="1 of the 30 structures"):
+            standard_split().assign(structures)
+
+    def test_a_missing_property(self, dataset, storage):
+        with pytest.raises(ValueError, match='no property "split"'):
+            run(dataset, standard_split(), storage)
+
+    def test_one_child_per_value(self):
+        with pytest.raises(ValueError, match="must have 2 children, not 3"):
+            ByProperty("split", (0.0, 1.0), children=standard_split().children)
+
+        value = {
+            "torchms.data.selection.ByProperty": {
+                "name": "split",
+                "values": [0, 1],
+                "children": ["train", "val", "test"],
+            }
+        }
+        with pytest.raises(InvalidConfig, match="2 children, not 3"):
+            Node.from_mapping(value)
+
+    def test_saved_and_loaded(self, tmp_path):
+        file = tmp_path / "pipeline.yaml"
+        standard_split().save(file)
+
+        assert yaml.safe_load(file.read_text()) == {
+            "torchms.data.selection.property.StandardSplit": {
+                "name": "split",
+                "values": None,
+                "children": ["train", "val", "test"],
+            }
+        }
+        assert Node.load(file) == standard_split()
+
+        short = {"torchms.data.selection.StandardSplit": {"children": ["a", "b"]}}
+        assert Node.from_mapping(short) == StandardSplit(
+            children=(Leaf("a"), Leaf("b"))
+        )
+
+        loaded = Node.from_mapping(
+            {"torchms.data.selection.ByProperty": {"name": "x", "values": [1, 2]}}
+        )
+        assert loaded.values == (1.0, 2.0)
