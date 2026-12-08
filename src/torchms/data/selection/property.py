@@ -1,4 +1,4 @@
-"""ByProperty and StandardSplit: a child per value of a property of the structures.
+"""ByProperty: a child per value of a property of the structures.
 
 See torchms.data.selection.
 """
@@ -81,29 +81,3 @@ class ByProperty(Node):
             )
 
         return masks
-
-
-@dataclass(frozen=True)
-class StandardSplit(ByProperty):
-    """Give back the published split of a merged dataset: mp-20/all for instance.
-
-    The structures of the merged file of a dataset published in parts have
-    the property "split", the position of their part in the parts of the
-    dataset, see torchms.data.datasets. A child per part, in their order:
-
-    ```python
-    dataset = load_dataset("mp-20/all")
-    pipeline = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
-    ```
-
-    Attributes:
-        name: Name of the property, "split".
-        values: None, the parts in their order.
-
-    Examples:
-        >>> from torchms.data.selection import Leaf
-        >>> StandardSplit(children=(Leaf("train"), Leaf("test"))).routes()["test"]
-        ("StandardSplit(name='split', values=None)[1]",)
-    """
-
-    name: str = "split"

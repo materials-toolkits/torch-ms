@@ -24,9 +24,11 @@ from torchms.graph.atomic_radius import atomic_radius
 from torch.utils.data import DataLoader
 
 from torchms.data.batching import Structures
+from torchms.data.selection import Leaf, Unique
 from torchms.graph.atomic_radius import atomic_radius
 
-lematerial = load_dataset("lematerial", "unique")
+lematerial = load_dataset("lematerial")
+lematerial = Unique(children=(Leaf("unique"),)).select(lematerial).subset("unique")
 
 loader = DataLoader(lematerial, batch_size=128, shuffle=True)
 
@@ -35,14 +37,12 @@ total_hash = []
 for batch in tqdm.tqdm(loader):
     batch = batch.to("cuda")
     graph = atomic_radius(batch)
-    hash = color_refinement(batch,graph).tolist()
-    hash = list(map(lambda x:"".join("{:08X}".format(y) for y in x),hash))
+    hash = color_refinement(batch, graph).tolist()
+    hash = list(map(lambda x: "".join("{:08X}".format(y) for y in x), hash))
     total_hash.extend(hash)
 
-collision = len(total_hash)-len(set(total_hash))
-rate = collision/len(total_hash)
+collision = len(total_hash) - len(set(total_hash))
+rate = collision / len(total_hash)
 
 print(f"collision rate: {rate*100:.2f}%")
 print(f"collision: {collision}")
-
-

@@ -17,7 +17,7 @@ from torchms.models.layers import LineGraphNetwork, line_graph_network
 model = LineGraphNetwork(line_graph_network.Config(order=2, radius=(5.0, 3.5)))
 
 # the graph and the triplets the network reads, attached when a structure is loaded
-dataset = load_dataset("mp-20", "train", transform=model.transform())
+dataset = load_dataset("mp-20", transform=model.transform())
 energy = model(dataset[:32])        # (32,)
 ```
 

@@ -26,7 +26,7 @@ the invariants of both layers give the energy of each atom through a small netwo
 from torchms.data import load_dataset
 from torchms.models import GRACE
 
-dataset = load_dataset("mp-20", "test", transform=GRACE.transform())
+dataset = load_dataset("mp-20", transform=GRACE.transform())
 model = GRACE.from_pretrained(device="cuda")
 energy = model(dataset[:32].to("cuda"))        # (32,), eV
 ```

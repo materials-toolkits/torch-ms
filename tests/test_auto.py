@@ -286,17 +286,17 @@ class TestSource:
         setattr(hub, "hf_hub_download", download)
         monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
 
-        loader = auto_loader("mp-20", "test", batch_size=4, device="cpu", revision="v1")
-        again = auto_loader("MP_20/test", batch_size=4, device="cpu")
+        loader = auto_loader("mp-20", batch_size=4, device="cpu", revision="v1")
+        again = auto_loader("MP_20", batch_size=4, device="cpu")
 
         assert len(loader.dataset) == len(again.dataset) == N
         assert calls[0] == (
             "materials-toolkits/mp-20",
-            "test.hdf5",
+            "all.hdf5",
             "dataset",
             {"revision": "v1"},
         )
-        assert calls[1][:2] == ("materials-toolkits/mp-20", "test.hdf5")
+        assert calls[1][:2] == ("materials-toolkits/mp-20", "all.hdf5")
 
     def test_unknown_name(self):
         with pytest.raises(KeyError, match="unknown dataset"):
@@ -307,10 +307,6 @@ class TestSource:
 
         with pytest.raises(ValueError, match="augment"):
             auto_loader(hdf5, batch_size=4, device="cpu")
-
-    def test_split_of_a_file(self, hdf5):
-        with pytest.raises(ValueError, match="split"):
-            auto_loader(hdf5.hdf5_file, "train", batch_size=4, device="cpu")
 
     def test_batch_size(self, hdf5):
         with pytest.raises(ValueError, match="positive"):
@@ -581,10 +577,7 @@ class TestSeveralSources:
             molecule = ~batch.pbc.all(dim=1)[batch.graph.edge_batch]
             assert (batch.graph.edge_shift[molecule] == 0).all()
 
-    def test_split_and_empty_list(self, hdf5):
-        with pytest.raises(ValueError, match="split"):
-            auto_loader([hdf5], "train", batch_size=4, device="cpu")
-
+    def test_empty_list(self):
         with pytest.raises(ValueError, match="at least one"):
             auto_loader([], batch_size=4, device="cpu")
 

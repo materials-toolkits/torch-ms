@@ -24,7 +24,7 @@ tensor products, normalized activations) are written with torch alone.
 from torchms.data import load_dataset
 from torchms.models import MACE
 
-dataset = load_dataset("mp-20", "test", transform=MACE.transform())
+dataset = load_dataset("mp-20", transform=MACE.transform())
 model = MACE.from_pretrained(device="cuda")
 energy = model(dataset[:32].to("cuda"))        # (32,), eV
 ```

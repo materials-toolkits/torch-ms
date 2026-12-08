@@ -27,7 +27,7 @@ repulsion of Ziegler, Biersack and Littmark between the nuclei.
 from torchms.data import load_dataset
 from torchms.models import NequIP
 
-dataset = load_dataset("mp-20", "test", transform=NequIP.transform())
+dataset = load_dataset("mp-20", transform=NequIP.transform())
 model = NequIP.from_pretrained(device="cuda")
 energy = model(dataset[:32].to("cuda"))        # (32,), eV
 ```

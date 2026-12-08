@@ -3,20 +3,29 @@
 Carbon structures with 6 to 24 atoms per cell, as released with CDVAE. The original data comes
 from the AIRSS carbon data of C. J. Pickard (2020).
 
-| Split | Structures |
+| Part, `split` | Structures |
 |---|---|
-| `train` | 6,091 |
-| `val` | 2,032 |
-| `test` | 2,030 |
+| `train`, 0 | 6,091 |
+| `val`, 1 | 2,032 |
+| `test`, 2 | 2,030 |
 | total | 10,153 |
 
 ```{.python notest}
-dataset = load_dataset("carbon-24", "train")
+from torchms.data import load_dataset
+from torchms.data.selection import Leaf, StandardSplit
+
+dataset = load_dataset("carbon-24")         # every structure, in one file
+
+# the published split
+split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
+selections = split.select(dataset)
+train = selections.subset("train")
 ```
 
-The split `all` holds every part in one file, each structure with the property `split`:
-0 for `train`, 1 for `val` and 2 for `test`. Filter the whole dataset, then give the parts back with `StandardSplit`, see
-[The published split](../guide/datasets.md#the-published-split).
+The dataset is one file: each structure has the property `split`, the part its source put it
+in, 0 for `train`, 1 for `val` and 2 for `test`. `StandardSplit` gives the parts back, see
+[Published files](../guide/datasets.md#published-files). The files of the parts,
+`train.hdf5`, `val.hdf5`, `test.hdf5`, stay in the repository.
 
 ## Labels
 
@@ -40,7 +49,7 @@ about 1e-5 eV/atom.
 ```{.python notest}
 from torchms.data import load_dataset
 
-dataset = load_dataset("carbon-24", "train")               # recommended: everything
+dataset = load_dataset("carbon-24")               # recommended: everything
 ```
 
 A filter on the number of atoms, `Filter(max_atoms=12)` for instance, is the only one which

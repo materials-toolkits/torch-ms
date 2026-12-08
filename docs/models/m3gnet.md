@@ -23,7 +23,7 @@ torch, their roots included. Forces and stress are not included.
 from torchms.data import load_dataset
 from torchms.models import M3GNet
 
-dataset = load_dataset("mp-20", "test", transform=M3GNet.transform())
+dataset = load_dataset("mp-20", transform=M3GNet.transform())
 model = M3GNet.from_pretrained(device="cuda")
 energy = model(dataset[:32].to("cuda"))        # (32,), eV
 ```

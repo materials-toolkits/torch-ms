@@ -463,16 +463,14 @@ Condition = Callable[[Structures], torch.Tensor]
 
 def resolve_source(
     source: Source,
-    split: str | None = None,
     filter: Condition | None = None,  # pylint: disable=redefined-builtin
     **hub: Any,
 ) -> HDF5Dataset | InMemoryDataset:
     """Dataset of a source: a published dataset, a file or a dataset.
 
     Args:
-        source: Name of a published dataset ("mp-20", or "mp-20/train"), path
-            of an HDF5 file, or a dataset without transform.
-        split: Split of a published dataset, its first one by default.
+        source: Name of a published dataset ("mp-20"), path of an HDF5 file,
+            or a dataset without transform.
         filter: Condition on the structures kept, a Filter for instance.
         **hub: Forwarded to huggingface_hub.hf_hub_download for a published
             dataset (revision, token, cache_dir, ...).
@@ -483,15 +481,11 @@ def resolve_source(
 
     Raises:
         KeyError: If the source is neither a file nor a published dataset.
-        ValueError: If the dataset has a transform, or a split is given for a
-            source which is not a published dataset.
+        ValueError: If the dataset has a transform.
     """
     dataset: HDF5Dataset | InMemoryDataset
 
     if isinstance(source, (HDF5Dataset, InMemoryDataset)):
-        if split is not None:
-            raise ValueError("a split is only given with the name of a dataset")
-
         if source.transform is not None:
             raise ValueError(
                 "the dataset has a transform: give it to auto_loader instead, as "
@@ -500,12 +494,9 @@ def resolve_source(
 
         dataset = source
     elif os.path.isfile(source):
-        if split is not None:
-            raise ValueError("a split is only given with the name of a dataset")
-
         dataset = HDF5Dataset(source)
     else:
-        dataset = load_dataset(os.fspath(source), split, **hub)
+        dataset = load_dataset(os.fspath(source), **hub)
 
     if filter is not None:
         dataset = dataset.filter(filter)
@@ -545,7 +536,7 @@ def resolve_sources(
     """One dataset in memory from several sources, see resolve_source.
 
     Args:
-        sources: Published datasets ("mp-20/train"), files or datasets.
+        sources: Published datasets ("mp-20"), files or datasets.
         batch_size: Number of structures of the batches given.
         hardware: What the loader can use: the dataset is put on the GPU if
             it fits there, in RAM otherwise.
@@ -609,7 +600,7 @@ def resolve_sources(
     device = hardware.device if storage == "gpu" else torch.device("cpu")
     in_memory = [
         (
-            # a source named as it is given: "mp-20/train", a path
+            # a source named as it is given: "mp-20", a path
             InMemoryDataset.from_hdf5(
                 dataset,
                 device,
@@ -854,7 +845,6 @@ def detect_config(
 
 def auto_loader(  # pylint: disable=too-many-arguments
     source: Source | list[Source] | tuple[Source, ...],
-    split: str | None = None,
     *,
     batch_size: int,
     transform: Transform | None = None,
@@ -879,12 +869,12 @@ def auto_loader(  # pylint: disable=too-many-arguments
     workers, and gives the batches on the device with their graphs.
 
     Args:
-        source: Name of a published dataset ("mp-20", or "mp-20/train"), path
-            of an HDF5 file, or a dataset without transform. Or a list of
-            them, ["mp-20/train", "qm9"] for instance: the datasets are loaded
+        source: Name of a published dataset ("mp-20"), path of an HDF5
+            file, or a dataset without transform: a part given by a pipeline,
+            selections.subset("train") (see torchms.data.selection). Or a list
+            of them, ["mp-20", "qm9"] for instance: the datasets are loaded
             together in memory, and shuffled batches mix their structures,
             crystals and molecules.
-        split: Split of a published dataset, its first one by default.
         batch_size: Number of structures of the batches given.
         transform: Transform building the graphs (torchms.graph.transforms),
             run where it is fastest: on the GPU if there is one, on large
@@ -949,9 +939,6 @@ def auto_loader(  # pylint: disable=too-many-arguments
 
     dataset: HDF5Dataset | InMemoryDataset
     if isinstance(source, (list, tuple)):
-        if split is not None:
-            raise ValueError("the split of each dataset of a list is given in its name")
-
         dataset = resolve_sources(
             source,
             batch_size,
@@ -969,7 +956,7 @@ def auto_loader(  # pylint: disable=too-many-arguments
         if filter is not None and not callable(filter):
             raise ValueError("one source takes one filter")
 
-        dataset = resolve_source(source, split, filter=filter, **hub)
+        dataset = resolve_source(source, filter=filter, **hub)
 
     if config is None:
         config = detect_config(

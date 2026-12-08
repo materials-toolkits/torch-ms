@@ -29,6 +29,7 @@ from torchms.data import (
 from torchms.data.selection import (
     Branch,
     ByProperty,
+    CoreMofVariant,
     Filter,
     Leaf,
     Node,
@@ -36,6 +37,7 @@ from torchms.data.selection import (
     Selections,
     Split,
     StandardSplit,
+    Unique,
 )
 
 N = 30
@@ -942,7 +944,7 @@ class TestByProperty:
         standard_split().save(file)
 
         assert yaml.safe_load(file.read_text()) == {
-            "torchms.data.selection.property.StandardSplit": {
+            "torchms.data.selection.published.StandardSplit": {
                 "name": "split",
                 "values": None,
                 "children": ["train", "val", "test"],
@@ -959,6 +961,76 @@ class TestByProperty:
             {"torchms.data.selection.ByProperty": {"name": "x", "values": [1, 2]}}
         )
         assert loaded.values == (1.0, 2.0)
+
+
+@pytest.fixture
+def published(storage, tmp_path, structures):
+    """The structures with the properties of the published files.
+
+    unique: 1 for the even numbers; variant: number % 4, asr, fsr, ion, ncr.
+    """
+    number = structures.properties["number"]
+    properties = {
+        "number": number,
+        "unique": (number % 2 == 0).float(),
+        "variant": number % 4,
+    }
+    marked = dataclasses.replace(structures, properties=properties)
+    if storage == "ram":
+        return InMemoryDataset(marked)
+
+    file = tmp_path / "all.hdf5"
+    HDF5Dataset.from_structures(file, marked)
+
+    return HDF5Dataset(file)
+
+
+class TestPublished:
+    def test_unique(self, published, storage):
+        selections = run(published, Unique(children=(Leaf("unique"),)), storage)
+
+        assert selections["unique"].tolist() == list(range(0, N, 2))
+
+    def test_a_variant(self, published, storage):
+        root = CoreMofVariant("fsr", children=(Leaf("fsr"),))
+
+        assert run(published, root, storage)["fsr"].tolist() == list(range(1, N, 4))
+
+    def test_every_variant(self, published, storage):
+        root = Branch(
+            children=tuple(
+                CoreMofVariant(name, children=(Leaf(name),))
+                for name in CoreMofVariant.VARIANTS
+            )
+        )
+        selections = run(published, root, storage)
+
+        for value, name in enumerate(CoreMofVariant.VARIANTS):
+            assert selections[name].tolist() == list(range(value, N, 4))
+
+    def test_an_unknown_variant(self):
+        with pytest.raises(ValueError, match="unknown variant"):
+            CoreMofVariant("xyz", children=(Leaf("xyz"),))
+
+    def test_without_the_property(self, dataset, storage):
+        with pytest.raises(ValueError, match='no property "unique"'):
+            run(dataset, Unique(children=(Leaf("unique"),)), storage)
+        with pytest.raises(ValueError, match='no property "variant"'):
+            run(dataset, CoreMofVariant("asr", children=(Leaf("asr"),)), storage)
+
+    def test_yaml(self, tmp_path):
+        root = Branch(
+            children=(
+                Unique(children=(Leaf("unique"),)),
+                CoreMofVariant("ncr", children=(Leaf("ncr"),)),
+            )
+        )
+        root.save(tmp_path / "pipeline.yaml")
+        text = (tmp_path / "pipeline.yaml").read_text()
+
+        assert "torchms.data.selection.published.CoreMofVariant" in text
+        assert "variant: ncr" in text
+        assert Node.load(tmp_path / "pipeline.yaml") == root
 
 
 class TestBound:

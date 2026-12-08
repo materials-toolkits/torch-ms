@@ -24,7 +24,7 @@ reference script from jarvis-tools.
 from torchms.data import load_dataset
 from torchms.models import ALIGNN
 
-dataset = load_dataset("mp-20", "test", transform=ALIGNN.transform())
+dataset = load_dataset("mp-20", transform=ALIGNN.transform())
 model = ALIGNN.from_pretrained(device="cuda")
 formation_energy = model(dataset[:32].to("cuda"))        # (32,), eV/atom
 ```

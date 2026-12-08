@@ -23,7 +23,7 @@ in one another. Forces and stress are not included.
 from torchms.data import load_dataset
 from torchms.models import MatterSim
 
-dataset = load_dataset("mp-20", "test", transform=MatterSim.transform())
+dataset = load_dataset("mp-20", transform=MatterSim.transform())
 model = MatterSim.from_pretrained(device="cuda")
 energy = model(dataset[:32].to("cuda"))        # (32,), eV
 per_atom = model.atom_energies(dataset[:32].to("cuda"))

@@ -2,7 +2,7 @@
 
 One structure per entry of the Open Quantum Materials Database, version 1.8 (February 2026).
 
-| | `all` | `unique` |
+| | every structure | `unique`, with `Unique` |
 |---|---|---|
 | Structures | 1,407,269 | 1,259,553 |
 | Atoms | 14,266,404 | 13,089,068 |
@@ -12,8 +12,21 @@ One structure per entry of the Open Quantum Materials Database, version 1.8 (Feb
 Structures have 1 to 312 atoms (median 6).
 
 ```{.python notest}
-dataset = load_dataset("oqmd", "unique")
+from torchms.data import load_dataset
+from torchms.data.selection import Leaf, Unique
+
+dataset = load_dataset("oqmd")             # one structure per entry: 1,407,269
+
+# without the duplicates marked by OQMD: 1,259,553
+unique = Unique(children=(Leaf("unique"),)).select(dataset).subset("unique")
 ```
+
+The dataset is one file: each structure has the property `unique`, 1 for the structure kept
+in its group of duplicates (see below), 0 for the others. `Unique` keeps the first ones, see
+[Published files](../guide/datasets.md#published-files). The file of the source, `unique.hdf5`,
+stays in the repository: `Unique` gives its structures, in its order. 16 labels of them
+differ from it by their rounding, at most 2.4e-7 eV/atom (9 energies above the hull and 7
+formation energies, computed again for it).
 
 ## Selection
 
@@ -27,9 +40,9 @@ The database has several calculations per entry. For each entry, one is selected
 
 1,407,269 of the 1,407,285 entries have such a calculation.
 
-`unique` groups each entry with the entry it duplicates according to OQMD and keeps the lowest
-energy per atom of each group (the original entry when energies are exactly equal). 147,716
-entries are removed. Duplicates which OQMD does not mark are not removed.
+`unique` groups each entry with the entry it duplicates according to OQMD and is 1 for the
+lowest energy per atom of each group (the original entry when energies are exactly equal):
+147,716 entries have 0. Duplicates which OQMD does not mark are not grouped.
 
 ## Labels
 
@@ -56,16 +69,18 @@ entries are removed. Duplicates which OQMD does not mark are not removed.
 ## Filters
 
 **Recommended**: remove the failed calculations, a positive total energy or a stability above
-5 eV/atom. Use it on `unique`, without the duplicates marked by OQMD.
+5 eV/atom, then the duplicates marked by OQMD with `Unique`.
 
 ```{.python notest}
 from torchms.data import Filter, load_dataset
+from torchms.data.selection import Leaf, Unique
 
 clean = Filter(maximum={"total_energy": 0.0, "energy_above_hull": 5.0})
-dataset = load_dataset("oqmd/unique", filter=clean)
+dataset = load_dataset("oqmd", filter=clean)
+dataset = Unique(children=(Leaf("unique"),)).select(dataset).subset("unique")
 ```
 
-| Filter | Keeps, of `all` / `unique` |
+| Filter | Keeps, of every structure / with `Unique` |
 |---|---|
 | none | 1,407,269 / 1,259,553 |
 | `Filter(maximum={"total_energy": 0.0, "energy_above_hull": 5.0})`, **recommended** | 1,406,469 / 1,258,843 |
@@ -75,7 +90,7 @@ dataset = load_dataset("oqmd/unique", filter=clean)
 | the same as the fourth with `max_atoms=64` | 454,421 / 397,692 |
 
 - The stability of OQMD is negative for the phases below the hull of the others, which is
-  expected: `max_energy_above_hull` keeps them. 157 structures of `all` (152 of `unique`) are
+  expected: `max_energy_above_hull` keeps them. 157 structures (152 with `Unique`) are
   more than 0.5 eV/atom below it, which is suspicious: the fifth filter drops them.
 - `total_energy` is the energy of the cell: `maximum={"total_energy": 0.0}` drops the
   structures with a positive energy per atom whatever their size.

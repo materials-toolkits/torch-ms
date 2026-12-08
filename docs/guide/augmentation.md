@@ -38,7 +38,7 @@ augment = Compose(
     ]
 )
 
-dataset = load_dataset("mp-20", "train", transform=augment)
+dataset = load_dataset("mp-20", transform=augment)
 ```
 
 Each transform accepts a `generator` for reproducible draws, on the device of the structures.

@@ -18,8 +18,8 @@ The nodes are:
   without reading it: training, validation and test sets for instance;
 * ByProperty: each structure to the child of the value of one of its
   properties;
-* StandardSplit: the published split of a dataset merged from its parts,
-  mp-20/all for instance, by its property "split";
+* StandardSplit, Unique, CoreMofVariant: the files a dataset was published
+  in, by a property of its structures (see "Published files" below);
 * Leaf: no child, names the selection given to it, which Node.select returns.
 
 A new behaviour is a subclass of Node or of Filter, with its own assign.
@@ -39,12 +39,19 @@ selections.subset("train")  # the part of the dataset, named "train"
 loader = auto_loader(selections.subset("train"), batch_size=128)
 ```
 
-The datasets published in parts, mp-20 for instance, have a merged file, "all",
-whose structures know their part: StandardSplit gives back the published
-split, after the same filter for every part:
+Published files: every published dataset is one file. What was published as
+several files is a property of its structures, which a node gives back:
+
+| Datasets | Property | Node |
+|---|---|---|
+| perov-5, carbon-24, mp-20, mpts-52, alex-mp-20 | split | StandardSplit |
+| lematerial, oqmd | unique | Unique |
+| core-mof, core-mof-2024 | variant | CoreMofVariant |
+
+The published split of mp-20, after the same filter for every part:
 
 ```python
-dataset = load_dataset("mp-20/all")
+dataset = load_dataset("mp-20")
 pipeline = MaxAtoms(12, children=(
     StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test"))),
 ))
@@ -98,18 +105,21 @@ The modules of the package:
 
 * node: Node, the base of the nodes, with Leaf, Branch and Filter;
 * split: Split;
-* property: ByProperty, StandardSplit;
+* property: ByProperty;
+* published: StandardSplit, Unique, CoreMofVariant;
 * selections: Selection and Selections, the selections and their file.
 """
 
 from torchms.data.selection.node import Branch, Filter, Leaf, Node
-from torchms.data.selection.property import ByProperty, StandardSplit
+from torchms.data.selection.property import ByProperty
+from torchms.data.selection.published import CoreMofVariant, StandardSplit, Unique
 from torchms.data.selection.selections import Selection, Selections
 from torchms.data.selection.split import Split
 
 __all__ = [
     "Branch",
     "ByProperty",
+    "CoreMofVariant",
     "Filter",
     "Leaf",
     "Node",
@@ -117,4 +127,5 @@ __all__ = [
     "Selections",
     "Split",
     "StandardSplit",
+    "Unique",
 ]

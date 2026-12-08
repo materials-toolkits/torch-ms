@@ -35,7 +35,7 @@ graphs = Compose(
 )
 
 loader = auto_loader(
-    "mp-20", "train",
+    "mp-20",
     batch_size=128,
     transform=graphs,
     augment=LatticeRotation(),          # augmentations come before the graphs

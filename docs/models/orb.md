@@ -17,7 +17,7 @@ Total energy of a structure predicted by orb-v3 conservative, the model of the [
 from torchms.data import load_dataset
 from torchms.models import OrbV3
 
-dataset = load_dataset("mp-20", "test", transform=OrbV3.transform())
+dataset = load_dataset("mp-20", transform=OrbV3.transform())
 model = OrbV3.from_pretrained(device="cuda")
 energy = model(dataset[:32].to("cuda"))        # (32,), eV
 ```

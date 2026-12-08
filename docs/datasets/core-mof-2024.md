@@ -5,23 +5,35 @@ experimental metal-organic frameworks taken from the supporting information of p
 published until the end of 2023. [CoRE MOF 2019](core-mof.md) is another dataset, built from
 the earlier version of the database.
 
-| Split | Structures | Atoms | Atoms per structure |
+| Variant, `variant` | Structures | Atoms | Atoms per structure |
 |---|---|---|---|
-| `asr`, computation-ready, all solvent removed | 1,371 | 370,621 | 23 to 2,548, median 196 |
-| `fsr`, computation-ready, free solvent removed | 1,191 | 305,511 | 23 to 2,548, median 192 |
-| `ion`, computation-ready, with their ions | 100 | 28,886 | 64 to 1,376, median 244 |
-| `ncr`, not computation-ready | 1,826 | 849,226 | 10 to 11,696, median 240 |
+| `asr`, 0, computation-ready, all solvent removed | 1,371 | 370,621 | 23 to 2,548, median 196 |
+| `fsr`, 1, computation-ready, free solvent removed | 1,191 | 305,511 | 23 to 2,548, median 192 |
+| `ion`, 2, computation-ready, with their ions | 100 | 28,886 | 64 to 1,376, median 244 |
+| `ncr`, 3, not computation-ready | 1,826 | 849,226 | 10 to 11,696, median 240 |
 
 ```{.python notest}
-dataset = load_dataset("core-mof-2024")        # asr
-dataset = load_dataset("core-mof-2024/ncr")
+from torchms.data import load_dataset
+from torchms.data.selection import CoreMofVariant, Leaf
+
+dataset = load_dataset("core-mof-2024")   # the four variants: 4,488 structures
+
+asr = CoreMofVariant("asr", children=(Leaf("asr"),)).select(dataset).subset("asr")
+ncr = CoreMofVariant("ncr", children=(Leaf("ncr"),)).select(dataset).subset("ncr")
 ```
+
+!!! warning "A MOF is in the file once per variant"
+    The dataset is one file with the four variants, in the order of the table: the property
+    `variant` of each structure is their value. Take one variant with `CoreMofVariant` before
+    training, or the same MOFs are seen several times. See
+    [Published files](../guide/datasets.md#published-files). The files of the source,
+    `asr.hdf5`, `fsr.hdf5`, `ion.hdf5` and `ncr.hdf5`, stay in the repository.
 
 ## Labels
 
 Structures come from experiment: the four labels (`total_energy`, `band_gap`, ...) are `NaN`.
-The splits `asr`, `fsr` and `ion` have the properties of the tables of the source. `ncr` has
-none.
+The variants `asr`, `fsr` and `ion` have the properties of the tables of the source. `ncr`
+has none: they are `NaN` for its structures.
 
 | `properties[...]` | Source column | Unit |
 |---|---|---|
@@ -54,19 +66,21 @@ The three stabilities are `NaN` when the source says `unknown`: 9 structures of 
 - The part of the database derived from the Cambridge Structural Database, 32,537
   structures, is distributed by the CCDC and is not here: see
   [Datasets to build yourself](local.md).
-- **Identifiers** are not in the file: the `*_index.parquet` files give the identifier of each
-  row, its name in the source, its metals, its topology and its DOI.
+- **Identifiers** are not in the file: the `*_index.parquet` files give, for each structure of
+  a variant in its order, its identifier, its name in the source, its metals, its topology and its DOI.
 - **Licence**: CC BY 4.0.
 
 ## Filters
 
-**Recommended**: the computation-ready splits (`asr`, `fsr`, `ion`), at most 500 atoms. The
-source already removed what it judged unfit from these splits.
+**Recommended**: one computation-ready variant (`asr`, `fsr` or `ion`), at most 500 atoms.
+The source already removed what it judged unfit from these variants.
 
 ```{.python notest}
 from torchms.data import Filter, load_dataset
+from torchms.data.selection import CoreMofVariant, Leaf
 
-dataset = load_dataset("core-mof-2024", "asr", filter=Filter(max_atoms=500))
+dataset = load_dataset("core-mof-2024", filter=Filter(max_atoms=500))
+dataset = CoreMofVariant("asr", children=(Leaf("asr"),)).select(dataset).subset("asr")
 ```
 
 | Filter | Keeps, of `asr` / `fsr` / `ion` / `ncr` |
@@ -77,7 +91,8 @@ dataset = load_dataset("core-mof-2024", "asr", filter=Filter(max_atoms=500))
 | `Filter(equal={"unmodified": 1})`, as published, not modified by the source | 411 / 613 / 34 / – |
 | `Filter(max_atoms=500, known=("thermal_stability",))`, with predicted stabilities | 1,205 / 1,040 / 1 / – |
 
-`ncr` has no property: a filter on one raises an error. Do not train on `ncr` as it is.
+`ncr` has no property: a filter on one drops all of its structures, their values are `NaN`.
+Do not train on `ncr` as it is.
 
 See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
 

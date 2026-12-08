@@ -2,20 +2,31 @@
 
 The public structures of the Computation-Ready Experimental MOF database (Chung et al., 2019),
 version 1.1.4: metal-organic frameworks **determined by experiment**, cleaned to be used in
-simulations. Their solvent is removed in two ways, which make the two splits:
+simulations. Their solvent is removed in two ways, the two variants of the dataset:
 
-| Split | Structures | Atoms | Atoms per structure |
+| Variant, `variant` | Structures | Atoms | Atoms per structure |
 |---|---|---|---|
-| `asr`, all solvent removed | 12,020 | 3,926,702 | 10 to 10,560, median 192 |
-| `fsr`, free solvent removed | 7,061 | 2,388,025 | 10 to 10,560, median 204 |
+| `asr`, 0, all solvent removed | 12,020 | 3,926,702 | 10 to 10,560, median 192 |
+| `fsr`, 1, free solvent removed | 7,061 | 2,388,025 | 10 to 10,560, median 204 |
 
 In `fsr` the solvent bound to the metals is kept. Most structures of `fsr` are also in `asr`,
 with the same name up to its suffix.
 
 ```{.python notest}
-dataset = load_dataset("core-mof")        # asr
-dataset = load_dataset("core-mof/fsr")
+from torchms.data import load_dataset
+from torchms.data.selection import CoreMofVariant, Leaf
+
+dataset = load_dataset("core-mof")        # both variants: 19,081 structures
+
+asr = CoreMofVariant("asr", children=(Leaf("asr"),)).select(dataset).subset("asr")
+fsr = CoreMofVariant("fsr", children=(Leaf("fsr"),)).select(dataset).subset("fsr")
 ```
+
+!!! warning "A MOF is in the file once per variant"
+    The dataset is one file with both variants, `asr` then `fsr`: the property `variant` of
+    each structure is 0 or 1. Take one variant with `CoreMofVariant` before training, or most
+    MOFs are seen twice. See [Published files](../guide/datasets.md#published-files). The files
+    of the source, `asr.hdf5` and `fsr.hdf5`, stay in the repository.
 
 ## Labels
 
@@ -46,20 +57,22 @@ The properties are the geometric ones of the table of the source, computed with 
 - **Atoms are in the order of the files.** 8 files of `asr` and 7 of `fsr` are not in P1:
   their symmetry operations were applied by pymatgen.
 - **Names** are not in the file. `asr_index.parquet` and `fsr_index.parquet` give for each
-  row the name of the structure in the source (a CSD refcode or the name of a file of
+  structure of a variant, in its order, the name of the structure in the source (a CSD refcode or the name of a file of
   supporting information, with a suffix), its metals and its DOI.
 - No structure with partial occupancy was found.
 - **Licence**: CC BY 4.0.
 
 ## Filters
 
-**Recommended**: without the structures the source set apart as disordered, and at most
-500 atoms.
+**Recommended**: one variant, without the structures the source set apart as disordered, and
+at most 500 atoms.
 
 ```{.python notest}
 from torchms.data import Filter, load_dataset
+from torchms.data.selection import CoreMofVariant, Leaf
 
 dataset = load_dataset("core-mof", filter=Filter(equal={"disorder": 0}, max_atoms=500))
+dataset = CoreMofVariant("asr", children=(Leaf("asr"),)).select(dataset).subset("asr")
 ```
 
 | Filter | Keeps, of `asr` / `fsr` |

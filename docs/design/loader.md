@@ -268,7 +268,7 @@ structures kept are copied once.
 `loader.config` says what was chosen, with the reason of each choice and what was measured:
 
 ```{.python notest}
-loader = auto_loader("mp-20", "train", batch_size=128, transform=graphs, shuffle=True)
+loader = auto_loader("mp-20", batch_size=128, transform=graphs, shuffle=True)
 print(loader.config)
 ```
 
@@ -308,7 +308,7 @@ config = replace(loader.config, storage="ram")
 # or: smaller batches for the graphs, to use less memory of the GPU
 config = replace(loader.config, loader_batch_size=256)
 
-loader = auto_loader("mp-20", "train", batch_size=128, transform=graphs, config=config)
+loader = auto_loader("mp-20", batch_size=128, transform=graphs, config=config)
 ```
 
 A config can also be written whole, to use the same one on every machine:
@@ -353,7 +353,7 @@ other arguments of `DataLoader` work as usual.
 from torch.utils.data import DataLoader
 from torchms.data import load_dataset
 
-dataset = load_dataset("mp-20", "train", transform=augment)
+dataset = load_dataset("mp-20", transform=augment)
 loader = DataLoader(dataset, batch_size=128, shuffle=True, num_workers=8)
 ```
 
@@ -367,7 +367,7 @@ the dataset, after the augmentations:
 ```{.python notest}
 from torchms.data.augmentation import Compose
 
-dataset = load_dataset("mp-20", "train", transform=Compose([augment, graphs]))
+dataset = load_dataset("mp-20", transform=Compose([augment, graphs]))
 ```
 
 ### `OnDevice`: the device, the graphs, the split

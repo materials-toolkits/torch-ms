@@ -5,10 +5,10 @@ structures of Alexandria and of MP-20 with at most 20 atoms per cell and at most
 above the hull, relaxed again with PBE so that their energies are consistent. MatterGen
 excluded the structures with Tc, Pm or an element after Bi (atomic number 84 or more).
 
-| Split | Structures | Alexandria | Materials Project |
+| Part, `split` | Structures | Alexandria | Materials Project |
 |---|---|---|---|
-| `train` | 607,683 | 568,103 | 39,580 |
-| `val` | 67,521 | 63,115 | 4,406 |
+| `train`, 0 | 607,683 | 568,103 | 39,580 |
+| `val`, 1 | 67,521 | 63,115 | 4,406 |
 | total | 675,204 | 631,218 | 43,986 |
 
 MatterGen releases no test split. Two structures of `train` have identifiers `mvc-`, of the
@@ -17,12 +17,21 @@ than their primitive one, of 27 atoms (four) and 60 atoms (one): the dataset has
 atoms per structure, but for them.
 
 ```{.python notest}
-dataset = load_dataset("alex-mp-20", "train")
+from torchms.data import load_dataset
+from torchms.data.selection import Leaf, StandardSplit
+
+dataset = load_dataset("alex-mp-20")         # every structure, in one file
+
+# the published split
+split = StandardSplit(children=(Leaf("train"), Leaf("val")))
+selections = split.select(dataset)
+train = selections.subset("train")
 ```
 
-The split `all` holds every part in one file, each structure with the property `split`:
-0 for `train` and 1 for `val`. Filter the whole dataset, then give the parts back with `StandardSplit`, see
-[The published split](../guide/datasets.md#the-published-split).
+The dataset is one file: each structure has the property `split`, the part its source put it
+in, 0 for `train` and 1 for `val`. `StandardSplit` gives the parts back, see
+[Published files](../guide/datasets.md#published-files). The files of the parts,
+`train.hdf5`, `val.hdf5`, stay in the repository.
 
 The weights `mattergen-base` of [MatterGen](../models/mattergen.md) were trained on it, and
 its fine-tuned weights on its properties below.

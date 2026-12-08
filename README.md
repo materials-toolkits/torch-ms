@@ -27,55 +27,64 @@ directly as batched `Structures`:
 ```python
 from torchms.data import load_dataset  # needs the "hub" extra
 
-dataset = load_dataset("mp-20", "train")  # or load_dataset("mp-20/train")
+dataset = load_dataset("mp-20")  # every structure of MP-20
 structures = dataset[:32]
 ```
 
-`load_dataset` takes the name of the first column and a split; the default split is the first
-one listed. `available_datasets()` lists them, `dataset_url("oqmd", "unique")` gives the URL of
-a file, and `HDF5Dataset.from_hub(repo_id, filename)` loads a file of any repository.
+`load_dataset` takes the name of the first column: each dataset is one file, `all.hdf5`.
+`available_datasets()` lists them, `dataset_url("oqmd")` gives the URL of a file, and
+`HDF5Dataset.from_hub(repo_id, filename)` loads a file of any repository. What the source
+published as several files (the training, validation and test sets of a benchmark, the
+structures without duplicates, a variant of CoRE MOF) is a property of the structures, which a
+node of a pipeline gives back: `StandardSplit`, `Unique` or `CoreMofVariant`.
 
-| Name | Dataset | Repository | Splits | Structures | Labels |
+| Name | Dataset | Repository | Published files | Structures | Labels |
 |---|---|---|---|---|---|
-| `perov-5` | Perov-5 | [materials-toolkits/perov-5](https://huggingface.co/datasets/materials-toolkits/perov-5) | `train`, `val`, `test` | 18,928 | formation energy, band gap |
-| `carbon-24` | Carbon-24 | [materials-toolkits/carbon-24](https://huggingface.co/datasets/materials-toolkits/carbon-24) | `train`, `val`, `test` | 10,153 | total energy |
-| `mp-20` | MP-20 | [materials-toolkits/mp-20](https://huggingface.co/datasets/materials-toolkits/mp-20) | `train`, `val`, `test` | 45,229 | formation energy, energy above hull, band gap |
-| `mpts-52` | MPTS-52, split by year | [materials-toolkits/mpts-52](https://huggingface.co/datasets/materials-toolkits/mpts-52) | `train`, `val`, `test` | 40,476 | formation energy, energy above hull |
-| `alex-mp-20` | Alex-MP-20, the training set of MatterGen | [materials-toolkits/alex-mp-20](https://huggingface.co/datasets/materials-toolkits/alex-mp-20) | `train`, `val` | 675,204 | energy above hull, band gap, 5 properties |
-| `materials-project` | Materials Project (2026.09.28) | [materials-toolkits/materials-project](https://huggingface.co/datasets/materials-toolkits/materials-project) | `all` | 271,325 | total energy, formation energy, energy above hull, band gap |
-| `oqmd` | OQMD (v1.8) | [materials-toolkits/oqmd](https://huggingface.co/datasets/materials-toolkits/oqmd) | `all`, `unique` | 1,407,269 / 1,259,553 | total energy, formation energy, stability, band gap |
-| `lematerial` | LeMat-Bulk (PBE) | [materials-toolkits/lematerial](https://huggingface.co/datasets/materials-toolkits/lematerial) | `all`, `unique` | 5,335,299 / 4,927,038 | total energy, energy above hull |
-| `qmof` | QMOF Database (v18), MOFs | [materials-toolkits/qmof](https://huggingface.co/datasets/materials-toolkits/qmof) | `all` | 20,372 | total energy, band gap, 9 properties |
-| `core-mof` | CoRE MOF 2019, experimental MOFs | [materials-toolkits/core-mof](https://huggingface.co/datasets/materials-toolkits/core-mof) | `asr`, `fsr` | 12,020 / 7,061 | 13 properties, no energy |
-| `core-mof-2024` | CoRE MOF 2024, public part | [materials-toolkits/core-mof-2024](https://huggingface.co/datasets/materials-toolkits/core-mof-2024) | `asr`, `fsr`, `ion`, `ncr` | 1,371 / 1,191 / 100 / 1,826 | 16 properties, no energy |
-| `qm9` | QM9, molecules | [materials-toolkits/qm9](https://huggingface.co/datasets/materials-toolkits/qm9) | `all` | 133,885 | total energy, HOMO-LUMO gap, 17 properties |
-| `zinc250k` | ZINC250k, molecules, positions from RDKit | [materials-toolkits/zinc250k](https://huggingface.co/datasets/materials-toolkits/zinc250k) | `all` | 249,427 | 4 properties, no energy |
+| `perov-5` | Perov-5 | [materials-toolkits/perov-5](https://huggingface.co/datasets/materials-toolkits/perov-5) | `train`, `val`, `test`, with `StandardSplit` | 18,928 | formation energy, band gap |
+| `carbon-24` | Carbon-24 | [materials-toolkits/carbon-24](https://huggingface.co/datasets/materials-toolkits/carbon-24) | `train`, `val`, `test`, with `StandardSplit` | 10,153 | total energy |
+| `mp-20` | MP-20 | [materials-toolkits/mp-20](https://huggingface.co/datasets/materials-toolkits/mp-20) | `train`, `val`, `test`, with `StandardSplit` | 45,229 | formation energy, energy above hull, band gap |
+| `mpts-52` | MPTS-52, split by year | [materials-toolkits/mpts-52](https://huggingface.co/datasets/materials-toolkits/mpts-52) | `train`, `val`, `test`, with `StandardSplit` | 40,476 | formation energy, energy above hull |
+| `alex-mp-20` | Alex-MP-20, the training set of MatterGen | [materials-toolkits/alex-mp-20](https://huggingface.co/datasets/materials-toolkits/alex-mp-20) | `train`, `val`, with `StandardSplit` | 675,204 | energy above hull, band gap, 5 properties |
+| `materials-project` | Materials Project (2026.09.28) | [materials-toolkits/materials-project](https://huggingface.co/datasets/materials-toolkits/materials-project) | | 271,325 | total energy, formation energy, energy above hull, band gap |
+| `oqmd` | OQMD (v1.8) | [materials-toolkits/oqmd](https://huggingface.co/datasets/materials-toolkits/oqmd) | `unique`, with `Unique` | 1,407,269, 1,259,553 unique | total energy, formation energy, stability, band gap |
+| `lematerial` | LeMat-Bulk (PBE) | [materials-toolkits/lematerial](https://huggingface.co/datasets/materials-toolkits/lematerial) | `unique`, with `Unique` | 5,335,299, 4,927,038 unique | total energy, energy above hull |
+| `qmof` | QMOF Database (v18), MOFs | [materials-toolkits/qmof](https://huggingface.co/datasets/materials-toolkits/qmof) | | 20,372 | total energy, band gap, 9 properties |
+| `core-mof` | CoRE MOF 2019, experimental MOFs | [materials-toolkits/core-mof](https://huggingface.co/datasets/materials-toolkits/core-mof) | `asr`, `fsr`, with `CoreMofVariant` | 19,081: 12,020 / 7,061 | 13 properties, no energy |
+| `core-mof-2024` | CoRE MOF 2024, public part | [materials-toolkits/core-mof-2024](https://huggingface.co/datasets/materials-toolkits/core-mof-2024) | `asr`, `fsr`, `ion`, `ncr`, with `CoreMofVariant` | 4,488: 1,371 / 1,191 / 100 / 1,826 | 16 properties, no energy |
+| `qm9` | QM9, molecules | [materials-toolkits/qm9](https://huggingface.co/datasets/materials-toolkits/qm9) | | 133,885 | total energy, HOMO-LUMO gap, 17 properties |
+| `zinc250k` | ZINC250k, molecules, positions from RDKit | [materials-toolkits/zinc250k](https://huggingface.co/datasets/materials-toolkits/zinc250k) | | 249,427 | 4 properties, no energy |
 
 Molecules are structures which are not periodic (`structures.pbc`). Crystals and molecules have
-the same format and are loaded together: `auto_loader(["mp-20/train", "qm9"], batch_size=128)`.
+the same format and are loaded together: `auto_loader(["mp-20", "qm9"], batch_size=128)`.
 The labels of a dataset beyond the four common ones are in `structures.properties`. ZINC20 in
 3D and the MOFs of the Cambridge Structural Database are built locally by a script, see the
 documentation.
 
-A dataset is filtered when it is loaded, split at random from a seed, and mixed with others in
-fixed shares per batch:
+A dataset is filtered when it is loaded, split by a pipeline of selections (the published
+split of a benchmark, or at random from a seed), and mixed with others in fixed shares per
+batch:
 
 ```python
 from torchms.data import Filter, auto_loader, load_dataset
-from torchms.data.selection import Leaf, Split
+from torchms.data.selection import Leaf, Split, StandardSplit
 
+# the published training set of MP-20
+mp20 = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
+crystals = mp20.select(load_dataset("mp-20")).subset("train")
+
+# QM9 without its uncharacterized molecules, split at random
 qm9 = load_dataset("qm9", filter=Filter(equal={"uncharacterized": 0}))
 split = Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test")))
-train = split.select(qm9).subset("train")
+molecules = split.select(qm9).subset("train")
 
 # 64 crystals and 64 molecules in every batch
-loader = auto_loader(["mp-20/train", train], batch_size=128, counts=[64, 64], shuffle=True)
+loader = auto_loader([crystals, molecules], batch_size=128, counts=[64, 64], shuffle=True)
 ```
 
 Datasets are complete and unfiltered: unphysical labels of the sources are kept, filter
-them when loading or preprocessing. Missing labels are NaN. `unique` files drop the
-duplicates marked by the source (OQMD) or sharing a fingerprint (LeMat-Bulk), keeping the
-structure with the lowest energy. The dataset cards describe the selection, the labels and
+them when loading or preprocessing. Missing labels are NaN. `Unique` drops the duplicates
+marked by the source (OQMD) or sharing a fingerprint (LeMat-Bulk), keeping the structure with
+the lowest energy. The dataset cards describe the selection, the labels and
 the checks of each dataset. OQMD and LeMat-Bulk come with an `*_index.parquet` giving the
 identifier of each structure in its source.
 
@@ -239,7 +248,7 @@ of other projects, rewritten with PyTorch and the graphs of the library.
 from torchms.data import load_dataset
 from torchms.models import M3GNet
 
-dataset = load_dataset("mp-20", "test", transform=M3GNet.transform())
+dataset = load_dataset("mp-20", transform=M3GNet.transform())
 model = M3GNet.from_pretrained(device="cuda")
 energy = model(dataset[:32].to("cuda"))
 ```

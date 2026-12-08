@@ -22,6 +22,8 @@
 
 ::: torchms.data.selection.property
 
+::: torchms.data.selection.published
+
 ::: torchms.data.selection.selections
 
 ## HDF5 files
