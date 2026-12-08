@@ -12,11 +12,10 @@ from .loader import (
     LoaderSet,
     OnDevice,
     Source,
-    auto_config,
     auto_loader,
     detect_hardware,
 )
-from .memory import InMemoryDataset, MixedDataset, mix
+from .memory import InMemoryDataset
 from .vasp import VaspDataset, parse_poscar
 
 __all__ = [
@@ -24,7 +23,6 @@ __all__ = [
     "Hardware",
     "LoaderConfig",
     "LoaderSet",
-    "auto_config",
     "auto_loader",
     "detect_hardware",
     "Structures",
@@ -32,14 +30,12 @@ __all__ = [
     "Filter",
     "HDF5Dataset",
     "InMemoryDataset",
-    "MixedDataset",
     "OnDevice",
     "Source",
     "VaspDataset",
     "available_datasets",
     "dataset_url",
     "load_dataset",
-    "mix",
     "parse_cif",
     "parse_poscar",
 ]

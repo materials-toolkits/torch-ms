@@ -10,14 +10,13 @@ from torchms.data import (
     InMemoryDataset,
     LoaderConfig,
     LoaderSet,
-    MixedDataset,
     Source,
     Structures,
     auto_loader,
-    mix,
 )
 from torchms.data.loader import config as loader_config
 from torchms.data.loader import Keep, Leaf, Split
+from torchms.data.memory import MixedDataset
 from torchms.graph.transforms import AddRadiusGraph
 
 
@@ -62,7 +61,7 @@ def assert_shares(batch: Structures, crystals: int, molecules: int):
 class TestMix:
     @pytest.mark.parametrize("shuffle", [False, True])
     def test_shortest(self, crystals, molecules, shuffle):
-        mixed = mix([crystals, molecules], [2, 3])
+        mixed = MixedDataset.of([crystals, molecules], [2, 3])
         batches = list(mixed.batches(5, shuffle=shuffle))
 
         # until the crystals run out
@@ -76,7 +75,7 @@ class TestMix:
         assert sorted(n for n in seen if n < 100) == list(range(10))
 
     def test_longest(self, crystals, molecules):
-        mixed = mix([crystals, molecules], [2, 3], epoch="longest")
+        mixed = MixedDataset.of([crystals, molecules], [2, 3], epoch="longest")
         batches = list(mixed.batches(5, shuffle=True))
 
         # until every molecule has been given: 16 batches of 3
@@ -91,13 +90,13 @@ class TestMix:
         assert counts.min() >= 3 and counts.max() <= 4
 
     def test_without_shuffle(self, crystals, molecules):
-        mixed = mix([crystals, molecules], [1, 2])
+        mixed = MixedDataset.of([crystals, molecules], [1, 2])
 
         assert numbers(next(iter(mixed.batches(3)))) == [0, 100, 101]
         assert numbers(list(mixed.batches(3))[1]) == [1, 102, 103]
 
     def test_larger_batches_hold_the_shares(self, crystals, molecules):
-        mixed = mix([crystals, molecules], [1, 4])
+        mixed = MixedDataset.of([crystals, molecules], [1, 4])
 
         for batch in mixed.batches(10, shuffle=True):
             for part in batch.split(5):
@@ -107,7 +106,7 @@ class TestMix:
             next(mixed.batches(7))
 
     def test_order_of_a_generator(self, crystals, molecules):
-        mixed = mix([crystals, molecules], [2, 3])
+        mixed = MixedDataset.of([crystals, molecules], [2, 3])
 
         first = mixed.order(True, torch.Generator().manual_seed(0))
         again = mixed.order(True, torch.Generator().manual_seed(0))
@@ -116,29 +115,29 @@ class TestMix:
         assert torch.equal(first, again) and not torch.equal(first, other)
 
     def test_three_datasets(self, crystals, molecules):
-        mixed = mix([molecules, crystals, molecules], [2, 1, 1])
+        mixed = MixedDataset.of([molecules, crystals, molecules], [2, 1, 1])
 
         for batch in mixed.batches(4, shuffle=True):
             assert batch.pbc.all(dim=1).tolist() == [False, False, True, False]
 
     def test_invalid(self, crystals, molecules):
         with pytest.raises(ValueError, match="one count per dataset"):
-            mix([crystals, molecules], [2])
+            MixedDataset.of([crystals, molecules], [2])
         with pytest.raises(ValueError, match="at least one structure"):
-            mix([crystals, molecules], [2, 0])
+            MixedDataset.of([crystals, molecules], [2, 0])
         with pytest.raises(ValueError, match="too small"):
-            mix([crystals, molecules], [11, 1])
+            MixedDataset.of([crystals, molecules], [11, 1])
         with pytest.raises(ValueError, match="epoch"):
-            mix([crystals, molecules], [1, 1], epoch="first")
+            MixedDataset.of([crystals, molecules], [1, 1], epoch="first")
 
     def test_subset_is_not_mixed(self, crystals, molecules):
-        subset = mix([crystals, molecules], [1, 1]).subset([0, 12])
+        subset = MixedDataset.of([crystals, molecules], [1, 1]).subset([0, 12])
 
         assert type(subset) is InMemoryDataset and numbers(subset[:]) == [0, 102]
 
     @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")
     def test_on_gpu(self, crystals, molecules):
-        mixed = mix([crystals.to("cuda"), molecules.to("cuda")], [2, 3])
+        mixed = MixedDataset.of([crystals.to("cuda"), molecules.to("cuda")], [2, 3])
         generator = torch.Generator().manual_seed(0)
 
         for batch in mixed.batches(5, shuffle=True, generator=generator):
@@ -182,7 +181,7 @@ class TestAutoLoader:
             shuffle=True,
             generator=torch.Generator().manual_seed(0),
             device="cpu",
-            config=LoaderConfig(torch.device("cpu"), "ram", 8, 8, 0, "device", []),
+            config=LoaderConfig("ram", 8, 0, "device"),
         )
 
         assert isinstance(loader.dataset, MixedDataset)
@@ -197,7 +196,7 @@ class TestAutoLoader:
             transform=AddRadiusGraph(2.0),
             shuffle=True,
             device="cpu",
-            config=LoaderConfig(torch.device("cpu"), "ram", 8, 24, 0, "device", []),
+            config=LoaderConfig("ram", 24, 0, "device"),
         )
 
         self.check(loader, 5)
@@ -205,9 +204,7 @@ class TestAutoLoader:
     @pytest.mark.parametrize("num_workers", [0, 2])
     def test_dataloader(self, files, num_workers):
         """Without GPU: a DataLoader, which must not draw its own order."""
-        config = LoaderConfig(
-            torch.device("cpu"), "ram", 8, 8, num_workers, "workers", []
-        )
+        config = LoaderConfig("ram", 8, num_workers, "workers")
         loader = self.train_loader(
             files,
             batch_size=8,
@@ -296,6 +293,11 @@ class TestSources:
         assert together.structures.source.tolist() == [0] * 10 + [1] * 47
         assert together.sources == ("0", "0")
 
+        named = InMemoryDataset.concat([crystals, molecules], ["c", "m"])
+        assert named.sources == ("c", "m")
+        with pytest.raises(ValueError, match="2 sources, which must have a name"):
+            InMemoryDataset.concat([crystals, molecules], ["c"])
+
         named = InMemoryDataset(crystals.structures, sources=["crystals"])
         assert InMemoryDataset.concat([named, molecules]).sources == ("crystals", "0")
 
@@ -337,9 +339,11 @@ class TestSources:
             InMemoryDataset(crystals.structures, sources=["crystals"]),
             InMemoryDataset(molecules.structures, sources=["molecules"]),
         ]
-        mixed = mix(named, [2, 3])
+        mixed = MixedDataset.of(named, [2, 3])
 
         assert mixed.sources == ("crystals", "molecules")
+        renamed = MixedDataset.of([crystals, molecules], [2, 3], names=["c", "m"])
+        assert renamed.sources == ("c", "m")
         for batch in mixed.batches(5, shuffle=True):
             assert batch.source.tolist() == [0, 0, 1, 1, 1]
 
@@ -361,7 +365,6 @@ class TestSources:
         assert "source" not in HDF5Dataset(file).data_file
         assert set(HDF5Dataset(file)[:].source.tolist()) == {0}
         assert InMemoryDataset.from_hdf5(file).sources == (str(file),)
-        assert InMemoryDataset.from_hdf5(file, name="mp-20").sources == ("mp-20",)
 
     def test_auto_loader(self, tmp_path, crystals, molecules):
         files = []
@@ -369,7 +372,7 @@ class TestSources:
             files.append(str(tmp_path / f"{name}.hdf5"))
             HDF5Dataset.from_structures(files[-1], dataset.structures)
 
-        config = LoaderConfig(torch.device("cpu"), "ram", 8, 8, 0, "device", [])
+        config = LoaderConfig("ram", 8, 0, "device")
         loader = auto_loader(
             [files[0], Source(HDF5Dataset(files[1]), name="molecules")],
             LoaderSet(8, shuffle=True, config=config),

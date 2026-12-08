@@ -88,7 +88,7 @@ once per structure, or on the GPU for a whole batch, as you choose.
 transform = M3GNet.transform()
 
 loader = auto_loader("mp-20", LoaderSet(128, transform=transform))  # on the GPU, by large batches
-dataset = load_dataset("mp-20", transform=transform)   # or when a structure is loaded
+dataset = load_dataset("mp-20").with_transform(transform)  # or when a structure is loaded
 structures = transform(structures)                     # or on a batch
 ```
 

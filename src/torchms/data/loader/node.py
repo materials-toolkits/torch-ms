@@ -29,6 +29,10 @@ from torchms.data.loader.config import LoaderConfig, detect_config, place
 from torchms.data.loader.hardware import detect_hardware
 from torchms.data.loader.selections import Dataset, Selection, Selections
 
+# structures of the batches given to the nodes, at least, when the
+# configuration is detected: assign is cheap, large batches read faster
+SELECT_BATCH_SIZE = 4096
+
 
 @dataclass(frozen=True)
 class Node(ABC):  # pylint: disable=too-many-public-methods
@@ -115,13 +119,18 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         return merged
 
     def dispatch(
-        self, dataset: Dataset, config: LoaderConfig, selection: Selection
+        self,
+        dataset: Dataset,
+        config: LoaderConfig,
+        device: torch.device,
+        selection: Selection,
     ) -> Bool[torch.Tensor, "n_children n"]:
         """Dispatch the structures of the selection to the children, with assign.
 
         Args:
             dataset: The dataset given to Node.select, where config puts it.
             config: How the dataset is read.
+            device: Device of the batches given to assign.
             selection: The selection of the node.
 
         Returns:
@@ -143,7 +152,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
 
         masks = [torch.zeros(len(self.children), 0, dtype=torch.bool)]
         for structures in loader:
-            structures = structures.to(config.device)
+            structures = structures.to(device)
             masks.append(
                 self.checked(self.assign(structures), len(structures.num_atoms))
             )
@@ -167,6 +176,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         self,
         dataset: Dataset,
         config: LoaderConfig,
+        device: torch.device,
         selection: Selection,
     ) -> dict[str, Selection]:
         """Selections named below the node, computed recursively.
@@ -174,12 +184,13 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         Args:
             dataset: The dataset given to Node.select, where config puts it.
             config: How the dataset is read.
+            device: Device of the batches given to assign.
             selection: The selection given to the node.
 
         Returns:
             The selections named below the node, by name.
         """
-        masks = self.dispatch(dataset, config, selection)
+        masks = self.dispatch(dataset, config, device, selection)
 
         # the children of the node, not its structures: a few at most
         results: dict[str, Selection] = {}
@@ -190,7 +201,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
             part = Selection(
                 selection.indices[local], self.child_steps(selection.steps, index)
             )
-            results.update(child.evaluate(dataset, config, part))
+            results.update(child.evaluate(dataset, config, device, part))
 
         return results
 
@@ -200,8 +211,6 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         cache: str | os.PathLike | bool = True,
         *,
         config: LoaderConfig | None = None,
-        batch_size: int = 4096,
-        device: torch.device | str | None = None,
     ) -> Selections:
         """Make the selections of the pipeline which starts at this node.
 
@@ -211,6 +220,9 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         has them, made by the same code (see code), they are read from it and
         the dataset is not even loaded. Otherwise they are computed, and the
         file is written.
+
+        The batches given to the nodes are on the default device, the GPU if
+        there is one.
 
         Args:
             source: Name of a published dataset ("mp-20"), path of an HDF5
@@ -222,16 +234,13 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
                 file of the dataset, see Selections.default_file, False to
                 compute without file.
             config: How the dataset is read, see auto_loader: where it lives,
-                the size of the batches given to the nodes, their device and
-                the workers of a file. Detected by default.
-            batch_size: Number of structures of the batches given to the
-                nodes, at least, when the configuration is detected.
-            device: Device of the batches given to the nodes when the
-                configuration is detected. The GPU if there is one by default.
+                the size of the batches given to the nodes and the workers of
+                a file. Detected by default.
 
         Returns:
-            The selections named in the pipeline, by name, bound to the
-            dataset: Selections.subset gives the part of each one.
+            The selections named in the pipeline, by name: the indices of the
+            structures of each one in the dataset. dataset.subset gives its
+            part, selections["train"] for instance.
 
         Raises:
             KeyError: If the source is neither a file nor a published dataset.
@@ -270,13 +279,15 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
             # a module without file may have changed: computed again
             if saved.code == code and "unknown" not in code.values():
                 # nothing to compute: the dataset is not loaded
-                return saved.bind(dataset)
+                return saved
 
+        hardware = detect_hardware()
         if config is None:
-            config = detect_config(plain, batch_size, detect_hardware(device))
+            config = detect_config(plain, SELECT_BATCH_SIZE, hardware)
 
         root = Selection(torch.arange(num_structures, dtype=torch.int64))
-        made = self.evaluate(place(plain, config), config, root)
+        placed = place(plain, config, hardware.device)
+        made = self.evaluate(placed, config, hardware.device, root)
 
         try:
             mapping = self.to_mapping()
@@ -290,7 +301,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         if file is not None:
             selections.save(file)
 
-        return selections.bind(dataset)
+        return selections
 
     def digest(self) -> str:
         """Short hash of the routes of the pipeline: its identity, in file names.
@@ -637,6 +648,7 @@ class Leaf(Node):
         self,
         dataset: Dataset,
         config: LoaderConfig,
+        device: torch.device,
         selection: Selection,
     ) -> dict[str, Selection]:
         return {self.name: selection}
@@ -665,6 +677,7 @@ class Branch(Node):
         self,
         dataset: Dataset,
         config: LoaderConfig,
+        device: torch.device,
         selection: Selection,
     ) -> dict[str, Selection]:
         results: dict[str, Selection] = {}
@@ -673,7 +686,7 @@ class Branch(Node):
             part = Selection(
                 selection.indices, self.child_steps(selection.steps, index)
             )
-            results.update(child.evaluate(dataset, config, part))
+            results.update(child.evaluate(dataset, config, device, part))
 
         return results
 

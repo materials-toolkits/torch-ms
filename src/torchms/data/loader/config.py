@@ -50,29 +50,28 @@ MAX_BATCH_SIZE = 8192
 class LoaderConfig:
     """How a dataset is loaded, see auto_loader.
 
+    The device of the batches is the one of auto_loader, and their size the
+    batch size of its set: a configuration says how they are made.
+
     Attributes:
-        device: Device of the batches.
         storage: Where the dataset lives: "gpu" in the memory of the GPU,
             "ram" in RAM, "file" in its file read by workers.
-        batch_size: Number of structures of the batches given.
         loader_batch_size: Number of structures of the batches read and
-            transformed, a multiple of batch_size. They are split in batches
-            of batch_size.
+            transformed, a multiple of the batch size. They are split in
+            batches of the batch size.
         num_workers: Number of workers of the DataLoader, 0 for none.
         graphs_on: Where the transform runs: "device" on the device of the
             batches, "workers" in the workers of the DataLoader.
         reasons: Why each choice was made, one line per choice.
 
     Examples:
-        >>> config = LoaderConfig(torch.device("cpu"), "ram", 32, 32, 4, "workers")
+        >>> config = LoaderConfig("ram", 32, 4, "workers")
         >>> print(config)
-        device cpu, dataset in RAM, 4 workers
-        batches of 32, built by 32 in the workers
+        dataset in RAM, 4 workers
+        graphs built by batches of 32 in the workers
     """
 
-    device: torch.device
     storage: Storage
-    batch_size: int
     loader_batch_size: int
     num_workers: int
     graphs_on: Literal["device", "workers"]
@@ -83,8 +82,8 @@ class LoaderConfig:
         workers = f"{self.num_workers} worker" + ("s" if self.num_workers != 1 else "")
         where = "on the device" if self.graphs_on == "device" else "in the workers"
         lines = [
-            f"device {self.device}, dataset {places[self.storage]}, {workers}",
-            f"batches of {self.batch_size}, built by {self.loader_batch_size} {where}",
+            f"dataset {places[self.storage]}, {workers}",
+            f"graphs built by batches of {self.loader_batch_size} {where}",
         ]
 
         return "\n".join(lines + [f"- {reason}" for reason in self.reasons])
@@ -203,15 +202,7 @@ def auto_config(
             f"no GPU: graphs built in {workers} workers ({hardware.cpus} cores), "
             "by batches of the size given"
         )
-        return LoaderConfig(
-            hardware.device,
-            storage,
-            batch_size,
-            batch_size,
-            workers,
-            "workers",
-            reasons,
-        )
+        return LoaderConfig(storage, batch_size, workers, "workers", reasons)
 
     if storage == "file":
         reasons.append(f"{workers} workers read the file ({hardware.cpus} cores)")
@@ -230,9 +221,7 @@ def auto_config(
         f"{megabytes(hardware.gpu_total or 0)}"
     )
 
-    return LoaderConfig(
-        hardware.device, storage, batch_size, large, workers, "device", reasons
-    )
+    return LoaderConfig(storage, large, workers, "device", reasons)
 
 
 def probe_batch_size(
@@ -327,13 +316,16 @@ def dataset_size(dataset: HDF5Dataset | InMemoryDataset) -> int:
 
 
 def place(
-    source: HDF5Dataset | InMemoryDataset, config: LoaderConfig
+    source: HDF5Dataset | InMemoryDataset,
+    config: LoaderConfig,
+    device: torch.device,
 ) -> HDF5Dataset | InMemoryDataset:
     """The dataset where a configuration says it lives.
 
     Args:
         source: The dataset, read from its file or in memory.
         config: Its configuration, see detect_config.
+        device: The device of the batches: the GPU of a dataset on the GPU.
 
     Returns:
         The dataset read from its file, or in memory on the GPU or the CPU: a
@@ -342,20 +334,25 @@ def place(
 
     Raises:
         ValueError: If the dataset is in memory and the configuration reads
-            it from its file.
+            it from its file, or if it puts the dataset on the GPU and the
+            device is not one.
     """
+    if config.storage == "gpu" and device.type != "cuda":
+        raise ValueError(
+            f"the configuration puts the dataset on the GPU, and the device is "
+            f"{device}: give auto_loader a GPU, or another storage"
+        )
+
     if config.storage == "file":
         if not isinstance(source, HDF5Dataset):
             raise ValueError("a dataset in memory has no file to read")
         return source
 
-    device = config.device if config.storage == "gpu" else torch.device("cpu")
+    where = device if config.storage == "gpu" else torch.device("cpu")
     if isinstance(source, HDF5Dataset):
-        return InMemoryDataset.from_hdf5(source, device).with_transform(
-            source.transform
-        )
-    if source.device() != device:
-        return source.to(device)
+        return InMemoryDataset.from_hdf5(source, where).with_transform(source.transform)
+    if source.device() != where:
+        return source.to(where)
 
     return source
 
@@ -394,7 +391,7 @@ def detect_config(
     if config.storage == "gpu":
         free -= size
     chosen, lines = probe_batch_size(
-        dataset[index].to(config.device),
+        dataset[index].to(hardware.device),
         transform,
         batch_size,
         candidates,

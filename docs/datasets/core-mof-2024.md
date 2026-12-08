@@ -21,7 +21,7 @@ variants = Branch(children=(
     CoreMofVariant("ncr", children=(Leaf("ncr"),)),
 ))
 selections = variants.select("core-mof-2024")
-asr, ncr = selections.subset("asr"), selections.subset("ncr")
+selections["asr"], selections["ncr"]   # the indices of each variant
 ```
 
 !!! warning "A MOF is in the file once per variant"
@@ -78,13 +78,15 @@ The three stabilities are `NaN` when the source says `unknown`: 9 structures of 
 The source already removed what it judged unfit from these variants.
 
 ```{.python notest}
-from torchms.data import Filter
+from torchms.data import Filter, LoaderSet, Source, auto_loader
 from torchms.data.loader import CoreMofVariant, Keep, Leaf
 
 pipeline = CoreMofVariant("asr", children=(
     Keep(Filter(max_atoms=500), children=(Leaf("asr"),)),
 ))
-asr = pipeline.select("core-mof-2024").subset("asr")
+loader = auto_loader(
+    Source("core-mof-2024", pipeline), LoaderSet(128, parts=["core-mof-2024/asr"])
+)
 ```
 
 | Filter | Keeps, of `asr` / `fsr` / `ion` / `ncr` |

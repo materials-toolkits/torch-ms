@@ -56,7 +56,7 @@ from torchms.data.loader.config import (
 from torchms.data.loader.hardware import Hardware, detect_hardware
 from torchms.data.loader.on_device import OnDevice
 from torchms.data.loader.sources import LoaderSet, Part, Source
-from torchms.data.memory import Epoch, InMemoryDataset, MixedDataset, mix
+from torchms.data.memory import Epoch, InMemoryDataset, MixedDataset
 
 
 def resolve_sources(
@@ -65,9 +65,9 @@ def resolve_sources(
     hardware: Hardware,
     storage: Storage | None = None,
     *,
+    names: Sequence[str],
     counts: Sequence[int] | None = None,
     epoch: Epoch = "shortest",
-    names: Sequence[str] | None = None,
 ) -> InMemoryDataset:
     """One dataset in memory from several sources, see resolve_source.
 
@@ -77,13 +77,12 @@ def resolve_sources(
         hardware: What the loader can use: the dataset is put on the GPU if
             it fits there, in RAM otherwise.
         storage: Where the dataset lives, if it is already decided.
-        counts: Number of structures of each source in a batch, see mix.
-            Without it, the structures of the sources are one dataset, each
-            one given once per epoch.
-        epoch: When an epoch of sources mixed with counts ends, see mix.
-        names: The name of each source, see LoaderSet. By default a
-            published dataset or a file as it is given, a dataset read from a
-            file the path of its file, the names of a dataset in memory.
+        counts: Number of structures of each source in a batch, see
+            MixedDataset.of. Without it, the structures of the sources are one
+            dataset, each one given once per epoch.
+        epoch: When an epoch of sources mixed with counts ends, see
+            MixedDataset.of.
+        names: The name of each source, the name of its part, see LoaderSet.
 
     Returns:
         The dataset of the sources. Structures.source of a structure is the
@@ -92,12 +91,13 @@ def resolve_sources(
     Raises:
         ValueError: If there is no source, if the datasets do not fit
             together in memory, if there is not one count or one name per
-            source, or if the counts do not sum to batch_size.
+            source, if a dataset in memory has several sources, or if the
+            counts do not sum to batch_size.
     """
     if len(sources) == 0:
         raise ValueError("there must be at least one source")
 
-    if names is not None and len(names) != len(sources):
+    if len(names) != len(sources):
         raise ValueError("there must be one name per source")
 
     if counts is not None:
@@ -124,21 +124,23 @@ def resolve_sources(
 
     device = hardware.device if storage == "gpu" else torch.device("cpu")
     in_memory = []
-    for index, (source, dataset) in enumerate(zip(sources, datasets)):
-        name = None if names is None else names[index]
+    for name, dataset in zip(names, datasets):
         if isinstance(dataset, HDF5Dataset):
-            if name is None and not isinstance(source, HDF5Dataset):
-                # a source named as it is given: "mp-20", a path
-                name = os.fspath(source)
-            in_memory.append(InMemoryDataset.from_hdf5(dataset, device, name=name))
+            moved = InMemoryDataset.from_hdf5(dataset, device)
         else:
             moved = dataset.to(device)
-            in_memory.append(moved if name is None else moved.named(name))
+
+        if len(moved.sources) != 1:
+            raise ValueError(
+                f"the dataset of {name} has several sources, {list(moved.sources)}: "
+                "a name is given to a dataset of one source"
+            )
+        in_memory.append(moved)
 
     if counts is not None:
-        return mix(in_memory, counts, epoch)
+        return MixedDataset.of(in_memory, counts, epoch, names=names)
 
-    return InMemoryDataset.concat(in_memory)
+    return InMemoryDataset.concat(in_memory, names=names)
 
 
 class EpochOrder(Sampler[int]):
@@ -192,7 +194,8 @@ class AutoLoader:
 
     Attributes:
         config: How the dataset is loaded, and why.
-        hardware: The hardware detected.
+        hardware: The hardware detected, with the device of the batches.
+        batch_size: Number of structures of the batches given.
         dataset: The dataset the batches come from: an InMemoryDataset when it
             is in memory, an HDF5Dataset when it is read from its file.
     """
@@ -202,6 +205,7 @@ class AutoLoader:
         source: HDF5Dataset | InMemoryDataset,
         config: LoaderConfig,
         hardware: Hardware,
+        batch_size: int,
         *,
         transform: Transform | None = None,
         augment: Transform | None = None,
@@ -209,11 +213,15 @@ class AutoLoader:
         drop_last: bool = False,
         generator: torch.Generator | None = None,
     ):
-        if config.loader_batch_size % config.batch_size != 0:
-            raise ValueError("loader_batch_size must be a multiple of batch_size")
+        if config.loader_batch_size % batch_size != 0:
+            raise ValueError(
+                f"the large batches of the config, {config.loader_batch_size} "
+                f"structures, must be a multiple of the batch size, {batch_size}"
+            )
 
         self.config = config
         self.hardware = hardware
+        self.batch_size = batch_size
         self.shuffle = shuffle
         self.drop_last = drop_last
         self.generator = generator
@@ -234,7 +242,7 @@ class AutoLoader:
         else:
             in_workers = None
 
-        self.dataset = place(source, config).with_transform(in_workers)
+        self.dataset = place(source, config, hardware.device).with_transform(in_workers)
 
         if config.storage == "file" or config.graphs_on == "workers":
             # datasets mixed in fixed shares are read in their own order
@@ -264,13 +272,13 @@ class AutoLoader:
         )
 
     def __iter__(self) -> Iterator[Structures]:
-        config = self.config
         size = None
-        if config.loader_batch_size != config.batch_size:
-            size = config.batch_size
+        if self.config.loader_batch_size != self.batch_size:
+            size = self.batch_size
 
-        for structures in OnDevice(self.batches(), config.device, self.transform, size):
-            if self.drop_last and len(structures.num_atoms) < config.batch_size:
+        device = self.hardware.device
+        for structures in OnDevice(self.batches(), device, self.transform, size):
+            if self.drop_last and len(structures.num_atoms) < self.batch_size:
                 continue
 
             yield structures
@@ -278,9 +286,9 @@ class AutoLoader:
     def __len__(self) -> int:
         """Number of batches of an epoch."""
         if self.drop_last:
-            return self.length // self.config.batch_size
+            return self.length // self.batch_size
 
-        return math.ceil(self.length / self.config.batch_size)
+        return math.ceil(self.length / self.batch_size)
 
     @classmethod
     def from_set(
@@ -331,6 +339,7 @@ class AutoLoader:
             dataset,
             config,
             hardware,
+            loader_set.batch_size,
             transform=loader_set.transform,
             augment=loader_set.augment,
             shuffle=loader_set.shuffle,
@@ -395,8 +404,7 @@ def auto_loader(
             each with the parts of sources it takes ("mp-20/train"), in fixed
             shares in every batch or one after the other, and its own batch
             size, transform and augmentations.
-        device: Device of the batches. By default the one of the config of a
-            set, or the GPU if there is one.
+        device: Device of the batches, the GPU by default if there is one.
         probe: If True and there is a GPU, the size of the large batches is
             measured on a sample, in about a second. If False it comes from
             the size of the memory of the GPU.
@@ -431,10 +439,6 @@ def auto_loader(
     """
     listed = Source.listed(sources)
     named = LoaderSet.named(sets)
-
-    if device is None:
-        configs = [loader.config for loader in named.values() if loader.config]
-        device = configs[0].device if len(configs) > 0 else None
     hardware = detect_hardware(device)
 
     parts = LoaderSet.resolve(listed, named)

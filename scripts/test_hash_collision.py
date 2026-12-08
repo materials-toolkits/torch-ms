@@ -28,7 +28,8 @@ from torchms.data.loader import Leaf, Unique
 from torchms.graph.atomic_radius import atomic_radius
 
 lematerial = load_dataset("lematerial")
-lematerial = Unique(children=(Leaf("unique"),)).select(lematerial).subset("unique")
+selections = Unique(children=(Leaf("unique"),)).select(lematerial)
+lematerial = lematerial.subset(selections["unique"])
 
 loader = DataLoader(lematerial, batch_size=128, shuffle=True)
 

@@ -25,7 +25,6 @@ pipeline = Keep(Filter(max_atoms=64), children=(
 # computed once, then read from the file of the selections
 selections = pipeline.select("lematerial")
 selections["train"]         # indices of structures of the dataset
-selections.subset("train")  # the part of the dataset, named "train"
 train, val = auto_loader(    # the parts "<source>/<selection>"
     Source("lematerial", pipeline),
     [
@@ -149,7 +148,7 @@ The modules of the package:
 """
 
 from torchms.data.loader.auto import AutoLoader, auto_loader
-from torchms.data.loader.config import LoaderConfig, auto_config
+from torchms.data.loader.config import LoaderConfig
 from torchms.data.loader.hardware import Hardware, detect_hardware
 from torchms.data.loader.node import Branch, Keep, Leaf, Node
 from torchms.data.loader.on_device import OnDevice
@@ -181,7 +180,6 @@ __all__ = [
     "Split",
     "StandardSplit",
     "Unique",
-    "auto_config",
     "auto_loader",
     "detect_hardware",
 ]

@@ -78,11 +78,6 @@ class HDF5Dataset(Dataset):
             augmentations, graph construction (torchms.graph.transforms).
         indices: Rows of the file which are the structures of the dataset, in
             their order, shape (n,). Every structure of the file by default.
-        name: Name of the dataset, the name of its source when it is combined
-            with others (see InMemoryDataset.from_hdf5): the name of its
-            selection for a part given by Selections.subset. Kept by subset,
-            filter and with_transform. None by default, for the path of the
-            file.
 
     Examples:
         >>> import tempfile
@@ -101,12 +96,10 @@ class HDF5Dataset(Dataset):
         hdf5_file: str | os.PathLike,
         transform: Callable[[Structures], Structures] | None = None,
         indices: Indices | None = None,
-        name: str | None = None,
     ):
         self.hdf5_file = os.fspath(hdf5_file)
         self.transform = transform
         self.indices: np.ndarray | None = None
-        self.name = name
 
         self._data_file: h5py.File | None = None
         self._pid: int | None = None
@@ -197,17 +190,13 @@ class HDF5Dataset(Dataset):
         """
         rows = self.rows(as_indices(indices, len(self)))
 
-        return HDF5Dataset(self.hdf5_file, self.transform, rows, self.name)
+        return HDF5Dataset(self.hdf5_file, self.transform, rows)
 
     def with_transform(
         self, transform: Callable[[Structures], Structures] | None
     ) -> "HDF5Dataset":
         """The same dataset with another transform."""
-        return HDF5Dataset(self.hdf5_file, transform, self.indices, self.name)
-
-    def named(self, name: str | None) -> "HDF5Dataset":
-        """The same dataset with another name, see name."""
-        return HDF5Dataset(self.hdf5_file, self.transform, self.indices, name)
+        return HDF5Dataset(self.hdf5_file, transform, self.indices)
 
     def has_pbc(self) -> bool:
         """Whether the file says which structures are periodic.

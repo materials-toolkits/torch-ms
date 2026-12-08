@@ -42,7 +42,7 @@ augment = Compose(
 loader = auto_loader("mp-20", LoaderSet(128, augment=augment, shuffle=True))
 
 # a few structures to look at
-dataset = load_dataset("mp-20", transform=augment)
+dataset = load_dataset("mp-20").with_transform(augment)
 augmented = dataset[:8]
 ```
 

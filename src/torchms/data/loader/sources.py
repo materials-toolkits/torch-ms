@@ -152,9 +152,8 @@ class Source:
                     f'"{name}{SEPARATOR}{leaf}": the pipeline of "{name}" has no '
                     f'selection "{leaf}", must be one of {selections.names()}'
                 )
-            found[leaf] = Part(
-                f"{name}{SEPARATOR}{leaf}", selections.subset(leaf), selections[leaf]
-            )
+            rows = selections[leaf]
+            found[leaf] = Part(f"{name}{SEPARATOR}{leaf}", dataset.subset(rows), rows)
 
         return found
 
@@ -230,7 +229,10 @@ class LoaderSet:  # pylint: disable=too-many-instance-attributes
         shuffle: If True, the structures are drawn in a random order at each
             epoch.
         drop_last: If True, a last batch smaller than batch_size is not given.
-        epoch: When an epoch of a ratio ends, see mix.
+        epoch: When an epoch of a ratio ends. "shortest": when a part cannot
+            fill its share of a batch any more, no structure is given twice.
+            "longest": when every structure of every part has been given, the
+            smaller parts are gone through several times.
         generator: Random number generator of the order of the structures.
         config: Configuration of the loader, instead of detecting one: the one
             of another loader, modified with dataclasses.replace, for

@@ -235,7 +235,7 @@ not fit together in memory are refused with an error. The rest is the table abov
 With the `ratio` of a set (see [Several datasets and sets](../guide/datasets.md#several-datasets-and-sets)),
 every batch holds a fixed number of structures of each part. This is done by the order of an
 epoch and by nothing else: the structures go by groups of `batch_size`, `counts[i]` of them
-from the part `i` (see `mix`). The graphs are still built on large batches, which
+from the part `i` (see `MixedDataset.order`). The graphs are still built on large batches, which
 are multiples of `batch_size`, and `Structures.split` cuts them in consecutive structures: the
 batches given have the shares asked, at the speed of a plain loader. A sampler which drew each
 batch apart would have built the graphs batch by batch.
@@ -274,8 +274,8 @@ print(loader.config)
 ```
 
 ```text
-device cuda, dataset on the GPU, 0 workers
-batches of 128, built by 512 on the device
+dataset on the GPU, 0 workers
+graphs built by batches of 512 on the device
 - dataset on the GPU: 9 MB is at most 20% of the 7.1 GB free on it
 - no worker: the batches are taken from memory
 - graphs built on the GPU by batches of 512, split in batches of 128: the smallest within
@@ -290,12 +290,15 @@ It is a `LoaderConfig`:
 
 | Field | Values | |
 |---|---|---|
-| `device` | a `torch.device` | device of the batches |
 | `storage` | `"gpu"`, `"ram"`, `"file"` | where the dataset lives |
-| `batch_size` | | structures of the batches given |
-| `loader_batch_size` | a multiple of `batch_size` | structures of the batches the graphs are built on |
+| `loader_batch_size` | a multiple of the `batch_size` of the set | structures of the batches the graphs are built on |
 | `num_workers` | | workers of the `DataLoader` |
 | `graphs_on` | `"device"`, `"workers"` | where the transform runs |
+
+The device of the batches is the one given to `auto_loader`, and their size the
+`batch_size` of the set: a config only says how a dataset is loaded. `auto_loader` refuses a
+config which puts the dataset on the GPU without a GPU, or whose `loader_batch_size` is not a
+multiple of the `batch_size` of the set.
 
 To change a choice, copy the config with the field changed and give it back. Nothing is
 detected nor measured when a config is given:
@@ -315,13 +318,10 @@ loader = auto_loader("mp-20", LoaderSet(128, transform=graphs, config=config))
 A config can also be written whole, to use the same one on every machine:
 
 ```python
-import torch
 from torchms.data import LoaderConfig
 
 config = LoaderConfig(
-    device=torch.device("cuda"),
     storage="gpu",
-    batch_size=128,
     loader_batch_size=2048,
     num_workers=0,
     graphs_on="device",
@@ -354,7 +354,7 @@ other arguments of `DataLoader` work as usual.
 from torch.utils.data import DataLoader
 from torchms.data import load_dataset
 
-dataset = load_dataset("mp-20", transform=augment)
+dataset = load_dataset("mp-20").with_transform(augment)
 loader = DataLoader(dataset, batch_size=128, shuffle=True, num_workers=8)
 ```
 
@@ -368,7 +368,7 @@ the dataset, after the augmentations:
 ```{.python notest}
 from torchms.data.augmentation import Compose
 
-dataset = load_dataset("mp-20", transform=Compose([augment, graphs]))
+dataset = load_dataset("mp-20").with_transform(Compose([augment, graphs]))
 ```
 
 ### `OnDevice`: the device, the graphs, the split

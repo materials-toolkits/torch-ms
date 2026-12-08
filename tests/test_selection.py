@@ -107,8 +107,8 @@ class Wrong(Node):
 
 
 def config(storage: str, loader_batch_size: int = 7) -> LoaderConfig:
-    """Batches of 7 structures on the CPU: several batches per node."""
-    return LoaderConfig(torch.device("cpu"), storage, 1, loader_batch_size, 0, "device")
+    """Batches of 7 structures: several batches per node."""
+    return LoaderConfig(storage, loader_batch_size, 0, "device")
 
 
 @pytest.fixture
@@ -248,7 +248,7 @@ class TestPipeline:
         }
 
     def test_the_configuration_is_detected(self, dataset):
-        selections = pipeline().select(dataset, cache=False, device="cpu")
+        selections = pipeline().select(dataset, cache=False)
 
         assert selections["six"].tolist() == [18, 24]
 
@@ -533,7 +533,7 @@ class TestDefaultFile:
 
     def test_a_part_has_a_file_of_its_rows(self, tmp_path, mp20):
         small = Keep(Filter(maximum={"number": 14.0}), children=(Leaf("small"),))
-        part = small.select(mp20, cache=False, device="cpu").subset("small")
+        part = mp20.subset(small.select(mp20, cache=False)["small"])
         pipeline().select(part, config=config("file"))
         pipeline().select(part, config=config("file"))
 
@@ -602,7 +602,6 @@ class TestDefaultFile:
 
         assert files(tmp_path) == [f"mp-20.selections.{pipeline().digest()}.json"]
         assert made["six"].tolist() == [18, 24]
-        assert made.subset("six").indices.tolist() == [18, 24]
 
         # a string too
         again = pipeline().select(str(tmp_path / "mp-20.hdf5"), config=config("file"))
@@ -631,7 +630,10 @@ class TestDefaultFile:
         assert files(cache / "selections" / "org--mp-20" / "abc123") == [
             f"all.selections.{pipeline().digest()}.json"
         ]
-        assert numbers(made.subset("six")[:2]).tolist() == [18, 24]
+        assert numbers(HDF5Dataset(snapshot / "all.hdf5")[made["six"]]).tolist() == [
+            18,
+            24,
+        ]
 
     def test_an_unknown_name(self):
         with pytest.raises(KeyError, match="unknown dataset"):
@@ -1209,31 +1211,18 @@ class TestPublished:
         assert Node.load(tmp_path / "pipeline.yaml") == root
 
 
-class TestBound:
-    """Selections bound to their dataset give its parts, named after them."""
+class TestParts:
+    """The indices of a selection give the part of its dataset."""
 
     def test_the_part_of_a_selection(self, dataset, storage, tmp_path):
         file = tmp_path / "selections.json"
 
         for _ in range(2):  # computed, then read from the file
             selections = run(dataset, pipeline(), storage, file)
-            six = selections.subset("six")
+            six = dataset.subset(selections["six"])
 
             assert type(six) is type(dataset)
             assert numbers(six[:]).tolist() == selections["six"].tolist() == [18, 24]
-
-    def test_named_after_the_selection(self, dataset, storage):
-        selections = run(dataset, pipeline(), storage)
-        low = selections.subset("low")
-
-        if storage == "ram":
-            assert low.sources == ("low",)
-        else:
-            assert low.name == "low"
-            # kept by what makes another dataset of it
-            assert low.subset([0]).name == "low"
-            assert low.with_transform(None).name == "low"
-            assert InMemoryDataset.from_hdf5(low).sources == ("low",)
 
     def test_a_dataset_of_several_sources_keeps_them(self, structures):
         half = len(structures.num_atoms) // 2
@@ -1245,37 +1234,29 @@ class TestBound:
                 ),
             ]
         )
-        selections = pipeline().select(together, cache=False, device="cpu")
+        selections = pipeline().select(together, cache=False)
 
-        assert selections.subset("six").sources == ("a", "b")
+        assert together.subset(selections["six"]).sources == ("a", "b")
 
     def test_read_from_a_file_alone(self, dataset, storage, tmp_path):
         file = tmp_path / "selections.json"
         run(dataset, pipeline(), storage, file)
         loaded = Selections.load(file)
 
-        with pytest.raises(ValueError, match="not bound to a dataset"):
-            loaded.subset("six")
-
-        assert numbers(loaded.bind(dataset).subset("six")[:]).tolist() == [18, 24]
-
-        with pytest.raises(ValueError, match=f"{N} structures, not 2"):
-            loaded.bind(dataset.subset([0, 1]))
+        assert numbers(dataset.subset(loaded["six"])[:]).tolist() == [18, 24]
 
     def test_an_unknown_selection(self, dataset, storage):
         with pytest.raises(KeyError):
-            run(dataset, pipeline(), storage).subset("seven")
+            _ = run(dataset, pipeline(), storage)["seven"]
 
-    def test_the_dataset_is_not_saved_nor_compared(self, dataset, storage, tmp_path):
+    def test_only_indices_are_kept(self, dataset, storage, tmp_path):
         file = tmp_path / "selections.json"
         selections = run(dataset, pipeline(), storage, file)
 
-        assert selections.dataset is dataset
         assert "dataset" not in json.loads(file.read_text())
-        assert Selections.load(file).dataset is None
-
-        field = next(f for f in dataclasses.fields(Selections) if f.name == "dataset")
-        assert not field.compare and not field.repr
+        loaded = Selections.load(file)
+        assert loaded.routes() == selections.routes()
+        assert loaded["six"].tolist() == selections["six"].tolist()
 
     def test_the_parts_given_to_the_loader(self, dataset, storage):
         selections = run(
@@ -1284,8 +1265,8 @@ class TestBound:
 
         loader = auto_loader(
             [
-                Source(selections.subset("even"), name="even"),
-                Source(selections.subset("odd"), name="odd"),
+                Source(dataset.subset(selections["even"]), name="even"),
+                Source(dataset.subset(selections["odd"]), name="odd"),
             ],
             LoaderSet(4),
             device="cpu",
@@ -1299,7 +1280,7 @@ class TestBound:
             LoaderSet(
                 4,
                 ratio={"numbers/even": 1, "numbers/odd": 3},
-                config=LoaderConfig(torch.device("cpu"), "ram", 4, 4, 0, "device", []),
+                config=LoaderConfig("ram", 4, 0, "device"),
             ),
             device="cpu",
         )

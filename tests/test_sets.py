@@ -80,11 +80,11 @@ class TestSets:
             device="cpu",
         )
 
-        selections = split.select(crystals, cache=False, device="cpu")
+        selections = split.select(crystals, cache=False)
         expected = {
             name: selections[name].tolist() for name in ("train", "val", "test")
         }
-        molecules_selections = split.select(molecules, cache=False, device="cpu")
+        molecules_selections = split.select(molecules, cache=False)
 
         assert every(loaders["test"]) == expected["test"]
         assert every(loaders["val"]) == sorted(
@@ -258,7 +258,7 @@ class TestSources:
             device="cpu",
         )
 
-        expected = train_val_test().select(crystals, cache=False, device="cpu")
+        expected = train_val_test().select(crystals, cache=False)
         assert every(loader) == expected["train"].tolist()
 
     def test_a_published_name_with_its_revision(self, crystals, monkeypatch):

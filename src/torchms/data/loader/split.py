@@ -96,6 +96,7 @@ class Split(Node):
         self,
         dataset: Dataset,
         config: LoaderConfig,
+        device: torch.device,
         selection: Selection,
     ) -> dict[str, Selection]:
         results: dict[str, Selection] = {}
@@ -105,6 +106,6 @@ class Split(Node):
             part = Selection(
                 selection.indices[local], self.child_steps(selection.steps, index)
             )
-            results.update(child.evaluate(dataset, config, part))
+            results.update(child.evaluate(dataset, config, device, part))
 
         return results

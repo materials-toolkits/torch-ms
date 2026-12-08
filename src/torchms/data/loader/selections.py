@@ -5,7 +5,6 @@ They are made by a pipeline, see torchms.data.loader.
 
 from __future__ import annotations
 
-import dataclasses
 import hashlib
 import json
 import os
@@ -57,10 +56,6 @@ class Selections:
         pipeline: The pipeline which made them, as Node.to_mapping writes it,
             None if it is not known or cannot be written.
         code: Version of the code of the pipeline, see Node.code.
-        dataset: The dataset the selections are made on, which subset gives
-            the parts of: the one given to Node.select, or to bind. None for
-            selections read from their file alone. It is not written to the
-            file, and two selections are equal whatever their dataset.
         FORMAT: What a file of selections says it is.
         VERSION: Version of the layout of the file.
     """
@@ -69,67 +64,35 @@ class Selections:
     selections: dict[str, Selection]
     pipeline: str | dict[str, Any] | None = None
     code: dict[str, str] = field(default_factory=dict)
-    dataset: Dataset | None = field(default=None, repr=False, compare=False)
 
     FORMAT: ClassVar[str] = "torchms-selections"
     VERSION: ClassVar[int] = 2
 
     def __getitem__(self, name: str) -> Int[torch.Tensor, "n"]:
-        """Indices of the structures of a selection, in the dataset."""
-        return self.selections[name].indices
+        """Indices of the structures of a selection, in the dataset.
 
-    def __contains__(self, name: str) -> bool:
-        return name in self.selections
-
-    def subset(self, name: str) -> Dataset:
-        """The part of the dataset of a selection, named after it.
-
-        It is a subset of the dataset (see HDF5Dataset.subset), with its
-        transform, whose source is named after the selection, in
-        dataset.sources once in memory. A part of a dataset in memory of
-        several sources keeps their names. auto_loader takes the pipeline
-        instead, Source(dataset, pipeline), and names the part
-        "<source>/<selection>".
+        The part of the dataset is dataset.subset(selections[name]).
+        auto_loader takes the pipeline instead, Source(dataset, pipeline), and
+        names the part "<source>/<selection>".
 
         Raises:
             KeyError: If there is no selection of this name.
-            ValueError: If the selections are not bound to a dataset.
 
         Examples:
             >>> from torchms.data.batching import Structures
             >>> from torchms.data.loader import Leaf, Split
             >>> dataset = InMemoryDataset(Structures.collate([Structures.water()] * 10))
             >>> split = Split((0.8, 0.2), children=(Leaf("train"), Leaf("test")))
-            >>> test = split.select(dataset, cache=False, device="cpu").subset("test")
-            >>> len(test), test.sources
-            (2, ('test',))
+            >>> selections = split.select(dataset, cache=False)
+            >>> selections["test"]
+            tensor([2, 6])
+            >>> len(dataset.subset(selections["test"]))
+            2
         """
-        if self.dataset is None:
-            raise ValueError(
-                "the selections are not bound to a dataset: selections.bind(dataset)"
-            )
+        return self.selections[name].indices
 
-        part = self.dataset.subset(self[name])
-
-        if isinstance(part, InMemoryDataset) and len(part.sources) > 1:
-            # each structure keeps the source it comes from
-            return part
-
-        return part.named(name)
-
-    def bind(self, dataset: Dataset) -> Selections:
-        """The selections bound to the dataset they are made on, see subset.
-
-        Raises:
-            ValueError: If the dataset has another number of structures.
-        """
-        if len(dataset) != self.num_structures:
-            raise ValueError(
-                f"the selections are the ones of a dataset of "
-                f"{self.num_structures} structures, not {len(dataset)}"
-            )
-
-        return dataclasses.replace(self, dataset=dataset)
+    def __contains__(self, name: str) -> bool:
+        return name in self.selections
 
     def names(self) -> list[str]:
         """Names of the selections."""

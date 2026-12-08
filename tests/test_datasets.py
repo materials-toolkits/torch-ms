@@ -126,12 +126,11 @@ def test_load_dataset(tmp_path, monkeypatch):
     dataset = load_dataset("mp-20")
     assert isinstance(dataset, HDF5Dataset) and len(dataset) == 1
 
-    def double(structures):
-        structures.z = structures.z * 2
-        return structures
+    other = load_dataset("oqmd", revision="abc123")
+    assert other.transform is None and len(other) == 1
 
-    transformed = load_dataset("oqmd", transform=double, revision="abc123")
-    assert transformed[0].z.tolist() == [12] * 8
+    with pytest.raises(TypeError):
+        load_dataset("oqmd", transform=lambda structures: structures)
 
     assert calls == [
         ("materials-toolkits/mp-20", "all.hdf5", "dataset", {}),

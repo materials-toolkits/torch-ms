@@ -68,11 +68,11 @@ the unit of the source.
 as most papers do.
 
 ```{.python notest}
-from torchms.data import Filter
+from torchms.data import Filter, LoaderSet, Source, auto_loader
 from torchms.data.loader import Keep, Leaf
 
 pipeline = Keep(Filter(equal={"uncharacterized": 0}), children=(Leaf("characterized"),))
-characterized = pipeline.select("qm9").subset("characterized")
+loader = auto_loader(Source("qm9", pipeline), LoaderSet(128, parts=["qm9/characterized"]))
 ```
 
 | Filter | Keeps, of 133,885 |

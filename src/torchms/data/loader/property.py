@@ -105,7 +105,8 @@ class StandardSplit(ByProperty):
 
     ```python
     pipeline = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
-    train = pipeline.select("mp-20").subset("train")
+    dataset = load_dataset("mp-20")
+    train = dataset.subset(pipeline.select(dataset)["train"])
     ```
 
     Attributes:
@@ -133,7 +134,8 @@ class Unique(Node):
 
     ```python
     pipeline = Unique(children=(Leaf("unique"),))
-    unique = pipeline.select("lematerial").subset("unique")
+    dataset = load_dataset("lematerial")
+    unique = dataset.subset(pipeline.select(dataset)["unique"])
     ```
 
     Examples:
@@ -164,7 +166,8 @@ class CoreMofVariant(Node):
 
     ```python
     pipeline = CoreMofVariant("fsr", children=(Leaf("fsr"),))
-    fsr = pipeline.select("core-mof").subset("fsr")
+    dataset = load_dataset("core-mof")
+    fsr = dataset.subset(pipeline.select(dataset)["fsr"])
     ```
 
     Attributes:

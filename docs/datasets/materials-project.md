@@ -46,11 +46,13 @@ missing for four of them.
 also drops the four structures without energy above the hull.
 
 ```{.python notest}
-from torchms.data import Filter
+from torchms.data import Filter, LoaderSet, Source, auto_loader
 from torchms.data.loader import Keep, Leaf
 
 pipeline = Keep(Filter(max_energy_above_hull=0.1), children=(Leaf("stable"),))
-stable = pipeline.select("materials-project").subset("stable")
+loader = auto_loader(
+    Source("materials-project", pipeline), LoaderSet(128, parts=["materials-project/stable"])
+)
 ```
 
 | Filter | Keeps, of 271,325 |

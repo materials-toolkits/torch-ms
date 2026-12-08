@@ -163,8 +163,11 @@ class TestSubset:
 class TestPart:
     def test_auto_loader_of_a_part(self, hdf5):
         keep = Keep(Filter(known=("total_energy",)), children=(Leaf("a"),))
-        part = keep.select(hdf5.hdf5_file, cache=False, device="cpu").subset("a")
-        loader = Loaders.one(part, batch_size=4, device="cpu")
+        loader = auto_loader(
+            Source(hdf5.hdf5_file, keep, name="data"),
+            LoaderSet(4, parts=["data/a"]),
+            device="cpu",
+        )
 
         assert sorted(n for batch in loader for n in numbers(batch)) == [
             n for n in range(N) if n != 5
@@ -172,7 +175,7 @@ class TestPart:
 
     def test_a_part_and_a_file(self, hdf5):
         keep = Keep(Filter(maximum={"number": 2}), children=(Leaf("a"),))
-        part = keep.select(hdf5, cache=False, device="cpu").subset("a")
+        part = hdf5.subset(keep.select(hdf5, cache=False)["a"])
         loader = auto_loader(
             [Source(part, name="a"), hdf5.hdf5_file], LoaderSet(4), device="cpu"
         )
@@ -217,12 +220,11 @@ CONDITIONS = {
 }
 
 
-def kept(dataset, condition: Filter, storage: str = "file"):
+def kept(dataset, condition: Filter):
     """The part of a dataset a Keep of the condition gives."""
-    device = "cuda" if storage == "cuda" else "cpu"
     keep = Keep(condition, children=(Leaf("kept"),))
 
-    return keep.select(dataset, cache=False, device=device).subset("kept")
+    return dataset.subset(keep.select(dataset, cache=False)["kept"])
 
 
 class TestSameEverywhere:
@@ -234,7 +236,7 @@ class TestSameEverywhere:
         condition = CONDITIONS[name]
         dataset = stored(hdf5, storage)
 
-        part = kept(dataset, condition, storage)
+        part = kept(dataset, condition)
 
         # the structures which pass the condition
         expected = condition(structures).nonzero().squeeze(1).tolist()
@@ -253,10 +255,10 @@ class TestSameEverywhere:
         assert place(subset) == place(dataset) and numbers(subset[:]) == [5, 1, 30]
 
         # a split of what a Keep kept: indices of the part
-        crystals = kept(dataset, Filter(periodic=True), storage)
+        crystals = kept(dataset, Filter(periodic=True))
         expected = kept(hdf5, Filter(periodic=True))
         split = Split((0.6, 0.4), seed=1, children=(Leaf("a"), Leaf("b")))
-        selections = split.select(expected, cache=False, device="cpu")
+        selections = split.select(expected, cache=False)
 
         for name in selections.names():
             part = crystals.subset(selections[name])
@@ -270,7 +272,7 @@ class TestSameEverywhere:
         device = "cuda" if storage == "cuda" else "cpu"
         condition = Filter(equal={"odd": 0}, max_atoms=5)
 
-        part = kept(dataset, condition, storage)
+        part = kept(dataset, condition)
         loader = Loaders.one(part, batch_size=4, device=device)
         batches = list(loader)
 

@@ -38,7 +38,6 @@ structure of core-mof. A pipeline gives each one back:
 from torchms.data.loader import Leaf, StandardSplit
 
 split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
-train = split.select("mp-20").subset("train")
 train, val = auto_loader(
     Source("mp-20", split),
     [LoaderSet(128, parts=["mp-20/train"]), LoaderSet(512, parts=["mp-20/val"])],
@@ -56,9 +55,8 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Any, Callable, ClassVar
+from typing import Any, ClassVar
 
-from torchms.data.batching import Structures
 from torchms.data.hdf5 import HDF5Dataset
 from torchms.data.memory import InMemoryDataset
 
@@ -275,19 +273,15 @@ def dataset_url(name: str, revision: str = "main") -> str:
     return f"{HUB_URL}/{repo_id}/resolve/{revision}/{filename}"
 
 
-def load_dataset(
-    name: str,
-    transform: Callable[[Structures], Structures] | None = None,
-    **kwargs: Any,
-) -> HDF5Dataset:
+def load_dataset(name: str, **kwargs: Any) -> HDF5Dataset:
     """Load a published dataset by its name, downloaded on the first call.
 
     Not needed to train or to select: auto_loader("mp-20", ...) and
     pipeline.select("mp-20") take the name. load_dataset is there to look at
     a dataset (len(dataset), dataset[:4]) and to choose yourself what is
-    otherwise chosen for you: a revision or a token, a transform, your own
-    DataLoader. The dataset it gives is then given to auto_loader or
-    Node.select, which take it as it is.
+    otherwise chosen for you: a token of Hugging Face, your own DataLoader
+    (with dataset.with_transform for its transform). The dataset it gives is
+    given to Node.select as it is, and to auto_loader in a Source.
 
     Every structure of the dataset: the published split of mp-20, the
     structures of lematerial without their duplicates or a variant of core-mof
@@ -297,7 +291,6 @@ def load_dataset(
 
     Args:
         name: Name of the dataset, see available_datasets.
-        transform: Optional transform to apply to structures.
         **kwargs: Forwarded to huggingface_hub.hf_hub_download (revision,
             token, cache_dir, ...).
 
@@ -305,7 +298,8 @@ def load_dataset(
         KeyError: If the dataset is unknown, see resolve.
     """
     repo_id, filename = resolve(name)
-    return HDF5Dataset.from_hub(repo_id, filename, transform=transform, **kwargs)
+    # a transform is given to the dataset after, dataset.with_transform
+    return HDF5Dataset.from_hub(repo_id, filename, transform=None, **kwargs)
 
 
 # a published dataset by its name, a file or a dataset

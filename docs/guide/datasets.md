@@ -158,8 +158,8 @@ published dataset is given to its source, `Source("mp-20", revision="<commit>")`
 `print(loader.config)` says what was chosen and why:
 
 ```text
-device cuda, dataset on the GPU, 0 workers
-batches of 128, built by 512 on the device
+dataset on the GPU, 0 workers
+graphs built by batches of 512 on the device
 - dataset on the GPU: 9 MB is at most 20% of the 7.1 GB free on it
 - no worker: the batches are taken from memory
 - graphs built on the GPU by batches of 512, split in batches of 128: the smallest within
@@ -198,7 +198,15 @@ pipeline = Keep(Filter(equal={"uncharacterized": 0}), children=(
 selections = pipeline.select("qm9")
 
 selections["test"]                     # the indices of the test set in qm9
-train = selections.subset("train")     # the part of the dataset
+```
+
+`auto_loader` takes the pipeline, `Source("qm9", pipeline)`, and gives the batches of its
+parts, `"qm9/train"` (see [Several datasets and sets](#several-datasets-and-sets)). To look at
+a part, cut the dataset by its indices:
+
+```{.python notest}
+dataset = load_dataset("qm9")
+train = dataset.subset(pipeline.select(dataset)["train"])
 ```
 
 | Node | Gives its children |
@@ -225,7 +233,7 @@ from torchms.data import Filter
 from torchms.data.loader import Keep, Leaf
 
 small = Keep(Filter(max_atoms=500, equal={"disorder": 0}), children=(Leaf("small"),))
-small.select("core-mof").subset("small")
+small.select("core-mof")["small"]
 ```
 
 A `Filter` keeps the structures which pass its settings:
@@ -317,8 +325,8 @@ own file.
 - `cache="file.json"` keeps them in the file given, `cache=False` keeps nothing.
 - The file records the number of structures of the dataset: `select` raises an error for a
   dataset of another size, or for a file made by another pipeline.
-- The file read alone, `Selections.load(file)`, has the indices only: bind it to its dataset
-  to get the parts, `selections.bind(dataset).subset("train")`.
+- The file read alone, `Selections.load(file)`, gives the same indices,
+  `dataset.subset(selections["train"])` the part.
 
 ### Pipelines in YAML
 
@@ -369,8 +377,8 @@ from torchms.data.loader import Leaf, StandardSplit
 split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
 selections = split.select("mp-20")
 
-train = selections.subset("train")      # 27,136 structures, the published train.hdf5
-test = selections.subset("test")        # 9,046
+len(selections["train"])     # 27,136 structures, the published train.hdf5
+len(selections["test"])      # 9,046
 ```
 
 - `alex-mp-20` has no test set: two children, `train` and `val`.
@@ -391,7 +399,7 @@ made):
 from torchms.data.loader import Leaf, Split, Unique
 
 unique = Unique(children=(Leaf("unique"),))
-unique.select("lematerial").subset("unique")       # 4,927,038 of 5,335,299
+len(unique.select("lematerial")["unique"])       # 4,927,038 of 5,335,299
 
 # without duplicates, then split at random: a duplicate is never on both sides
 pipeline = Unique(children=(
@@ -413,7 +421,7 @@ from torchms.data.loader import Branch, CoreMofVariant, Keep, Leaf
 asr = CoreMofVariant("asr", children=(
     Keep(Filter(max_atoms=500), children=(Leaf("asr"),)),
 ))
-train = asr.select("core-mof").subset("asr")
+selections = asr.select("core-mof")
 
 # several variants, each its own selection
 both = Branch(children=(
@@ -599,38 +607,32 @@ structures as the pipelines of [Published files](#published-files). To make such
 your own structures, see [Preprocessing your own data](preprocessing.md).
 
 Structures are kept by a pipeline, `Keep(condition)`, and a dataset is cut by
-`dataset.subset(indices)`. A part of a pipeline, `selections.subset("kept")`, is such a
-subset: it stays where the dataset is, a dataset read from its file stays one (nothing is
-copied), a dataset in memory stays in memory, on its CPU or its GPU.
+`dataset.subset(indices)`: by the indices of a selection, for a part of a pipeline. A subset
+stays where the dataset is, a dataset read from its file stays one (nothing is copied), a
+dataset in memory stays in memory, on its CPU or its GPU.
 
 ```{.python notest}
 organic = Keep(Filter(elements=(1, 6, 7, 8)), children=(Leaf("organic"),))
-organic.select(dataset).subset("organic")
+organic_part = dataset.subset(organic.select(dataset)["organic"])
 first = dataset.subset(range(1000))
 ```
 
 ### Without `auto_loader`
 
-`InMemoryDataset.concat` makes one dataset from several, and `mix` one with a fixed share of
-each:
+A dataset is batched by a `DataLoader` of PyTorch, without sampler nor collate function: the
+structures of a batch are read in one call. `OnDevice` moves its batches to a device and runs
+the transform there:
 
 ```{.python notest}
-from torchms.data import InMemoryDataset, load_dataset, mix
+from torch.utils.data import DataLoader
+from torchms.data import OnDevice, load_dataset
+from torchms.graph.transforms import AddRadiusGraph
 
-split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
-crystals = InMemoryDataset.from_hdf5(split.select("mp-20").subset("train"))
-molecules = InMemoryDataset.from_hdf5(load_dataset("qm9"))
-
-together = InMemoryDataset.concat([crystals, molecules])
-for structures in together.batches(128, shuffle=True):
-    ...
-
-mixed = mix([crystals, molecules], [64, 64], epoch="shortest")
-for structures in mixed.batches(128, shuffle=True):
+loader = DataLoader(load_dataset("mp-20"), batch_size=128, shuffle=True, num_workers=4)
+for structures in OnDevice(loader, "cuda", AddRadiusGraph(5.0)):
     ...
 ```
 
-The source of a structure is kept there too: `structures.source` is the position of its
-dataset, and `together.sources` their names, the paths of their files unless
-`from_hdf5(..., name="mp-20")` names them. A dataset already combined keeps its sources when
-it is combined again: they come after the ones of the datasets before it.
+Several datasets in one loader, one after the other or in fixed shares, are made by
+`auto_loader`: see [Loader and graph construction](../design/loader.md) for how it loads
+them.

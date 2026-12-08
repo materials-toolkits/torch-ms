@@ -21,7 +21,7 @@ variants = Branch(children=(
     CoreMofVariant("fsr", children=(Leaf("fsr"),)),
 ))
 selections = variants.select("core-mof")
-asr, fsr = selections.subset("asr"), selections.subset("fsr")
+selections["asr"], selections["fsr"]   # the indices of each variant
 ```
 
 !!! warning "A MOF is in the file once per variant"
@@ -71,13 +71,13 @@ The properties are the geometric ones of the table of the source, computed with 
 at most 500 atoms.
 
 ```{.python notest}
-from torchms.data import Filter
+from torchms.data import Filter, LoaderSet, Source, auto_loader
 from torchms.data.loader import CoreMofVariant, Keep, Leaf
 
 pipeline = CoreMofVariant("asr", children=(
     Keep(Filter(equal={"disorder": 0}, max_atoms=500), children=(Leaf("asr"),)),
 ))
-asr = pipeline.select("core-mof").subset("asr")
+loader = auto_loader(Source("core-mof", pipeline), LoaderSet(128, parts=["core-mof/asr"]))
 ```
 
 | Filter | Keeps, of `asr` / `fsr` |

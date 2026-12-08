@@ -91,7 +91,7 @@ def main() -> None:
             "ram": replace(config, storage="ram", num_workers=0),
             "file": replace(config, storage="file", num_workers=workers),
         }
-        if config.device.type != "cuda":
+        if hardware.device.type != "cuda":
             del forced["gpu"]
 
         for storage, forced_config in forced.items():
@@ -122,7 +122,7 @@ def main() -> None:
             (
                 f"plain DataLoader of {args.batch_size}, {workers} workers, graphs "
                 "built per batch",
-                rate(OnDevice(plain.loader, config.device, chain), args.seconds),
+                rate(OnDevice(plain.loader, hardware.device, chain), args.seconds),
             )
         )
 

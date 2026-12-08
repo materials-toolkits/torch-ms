@@ -15,13 +15,12 @@ from torchms.data import (
     LoaderSet,
     Source,
     Structures,
-    auto_config,
     auto_loader,
     detect_hardware,
 )
 from torchms.data.loader import config as loader_config
 from torchms.data.loader import hardware
-from torchms.data.loader.config import batch_candidates, probe_batch_size
+from torchms.data.loader.config import auto_config, batch_candidates, probe_batch_size
 from torchms.data.loader.hardware import Hardware
 from torchms.data.augmentation import LatticeRotation
 from torchms.graph.transforms import AddRadiusGraph, AddTriplets
@@ -86,7 +85,6 @@ class TestRules:
         assert config.num_workers == 0
         assert config.graphs_on == "device"
         assert config.loader_batch_size == 8192
-        assert config.batch_size == 128
 
     def test_small_gpu_builds_on_smaller_batches(self):
         config = auto_config(27136, 10 * MB, 128, gpu(8))
@@ -130,7 +128,7 @@ class TestRules:
         assert config.storage == "ram"
         assert config.graphs_on == "workers"
         assert config.num_workers == 7
-        assert config.loader_batch_size == config.batch_size == 128
+        assert config.loader_batch_size == 128
 
     def test_without_gpu_and_one_core(self):
         config = auto_config(27136, 10 * MB, 128, no_gpu(cpus=1))
@@ -159,7 +157,7 @@ class TestRules:
 
             assert len(config.reasons) >= 2
             text = str(config)
-            assert f"batches of {config.batch_size}" in text
+            assert f"by batches of {config.loader_batch_size}" in text
             assert all(reason in text for reason in config.reasons)
 
     def test_candidates(self):
@@ -319,19 +317,18 @@ class TestSource:
 
 
 def configs(device: str) -> list[LoaderConfig]:
-    """One configuration per way of loading, on a device."""
-    target = torch.device(device)
+    """One configuration per way of loading, for batches of 4 on a device."""
     made = [
-        LoaderConfig(target, "ram", 4, 4, 0, "workers"),
-        LoaderConfig(target, "file", 4, 4, 0, "workers"),
-        LoaderConfig(target, "file", 4, 4, 2, "workers"),
-        LoaderConfig(target, "ram", 4, 8, 0, "device"),
-        LoaderConfig(target, "file", 4, 8, 0, "device"),
-        LoaderConfig(target, "file", 4, 8, 2, "device"),
-        LoaderConfig(target, "ram", 4, 4, 0, "device"),
+        LoaderConfig("ram", 4, 0, "workers"),
+        LoaderConfig("file", 4, 0, "workers"),
+        LoaderConfig("file", 4, 2, "workers"),
+        LoaderConfig("ram", 8, 0, "device"),
+        LoaderConfig("file", 8, 0, "device"),
+        LoaderConfig("file", 8, 2, "device"),
+        LoaderConfig("ram", 4, 0, "device"),
     ]
     if device == "cuda":
-        made.append(LoaderConfig(target, "gpu", 4, 8, 0, "device"))
+        made.append(LoaderConfig("gpu", 8, 0, "device"))
 
     return made
 
@@ -341,16 +338,31 @@ WAYS = [(device, i) for device in DEVICES for i in range(len(configs(device)))]
 
 
 @pytest.fixture(params=WAYS, ids=lambda way: f"{way[0]}-{way[1]}")
-def config(request) -> LoaderConfig:
-    device, i = request.param
+def way(request) -> tuple[str, int]:
+    """A device, and the position of a configuration of configs."""
+    return request.param
+
+
+@pytest.fixture
+def device(way) -> torch.device:
+    return torch.device(way[0])
+
+
+@pytest.fixture
+def config(way) -> LoaderConfig:
+    device, i = way
 
     return configs(device)[i]
 
 
 @pytest.mark.timeout(120)
 class TestLoader:
-    def test_every_structure_once_with_its_graph(self, hdf5, structures, config):
-        loader = Loaders.one(hdf5, batch_size=4, transform=chain(), config=config)
+    def test_every_structure_once_with_its_graph(
+        self, hdf5, structures, config, device
+    ):
+        loader = Loaders.one(
+            hdf5, batch_size=4, transform=chain(), config=config, device=device
+        )
         batches = list(loader)
 
         assert len(batches) == len(loader) == 6
@@ -360,8 +372,8 @@ class TestLoader:
         for k, batch in enumerate(batches):
             expected = chain()(Structures.collate(structures[4 * k : 4 * k + 4]))
 
-            assert batch.device().type == config.device.type
-            assert batch.graph.device().type == config.device.type
+            assert batch.device().type == device.type
+            assert batch.graph.device().type == device.type
             assert torch.equal(batch.x.cpu(), expected.x)
             assert torch.equal(batch.graph.edge_index.cpu(), expected.graph.edge_index)
             assert torch.equal(batch.graph.edge_ptr.cpu(), expected.graph.edge_ptr)
@@ -372,23 +384,30 @@ class TestLoader:
                 atol=1e-5,
             )
 
-    def test_without_transform(self, hdf5, config):
-        loader = Loaders.one(hdf5, batch_size=4, config=config)
+    def test_without_transform(self, hdf5, config, device):
+        loader = Loaders.one(hdf5, batch_size=4, config=config, device=device)
 
         energy = torch.cat([batch.total_energy for batch in loader])
         assert energy.tolist() == list(range(N))
         assert all(batch.graph is None for batch in loader)
 
-    def test_drop_last(self, hdf5, config):
-        loader = Loaders.one(hdf5, batch_size=4, config=config, drop_last=True)
+    def test_drop_last(self, hdf5, config, device):
+        loader = Loaders.one(
+            hdf5, batch_size=4, config=config, device=device, drop_last=True
+        )
 
         assert len(loader) == 5
         assert [len(batch.num_atoms) for batch in loader] == [4] * 5
 
-    def test_shuffle(self, hdf5, config):
+    def test_shuffle(self, hdf5, config, device):
         generator = torch.Generator().manual_seed(0)
         loader = Loaders.one(
-            hdf5, batch_size=4, config=config, shuffle=True, generator=generator
+            hdf5,
+            batch_size=4,
+            config=config,
+            device=device,
+            shuffle=True,
+            generator=generator,
         )
 
         first = torch.cat([batch.total_energy for batch in loader]).tolist()
@@ -398,13 +417,14 @@ class TestLoader:
         assert first != list(range(N))
         assert first != second
 
-    def test_same_seed_same_order(self, hdf5, config):
+    def test_same_seed_same_order(self, hdf5, config, device):
         orders = []
         for _ in range(2):
             loader = Loaders.one(
                 hdf5,
                 batch_size=4,
                 config=config,
+                device=device,
                 shuffle=True,
                 generator=torch.Generator().manual_seed(1),
             )
@@ -412,11 +432,12 @@ class TestLoader:
 
         assert orders[0] == orders[1]
 
-    def test_augmentations_before_the_graphs(self, hdf5, structures, config):
+    def test_augmentations_before_the_graphs(self, hdf5, structures, config, device):
         loader = Loaders.one(
             hdf5,
             batch_size=4,
             config=config,
+            device=device,
             transform=AddRadiusGraph(3.0, geometry=True),
             augment=LatticeRotation(),
         )
@@ -434,8 +455,8 @@ class TestLoader:
             first.graph.edge_distance, first.graph.edges_distances(), atol=1e-5
         )
 
-    def test_where_the_dataset_is(self, hdf5, config):
-        loader = Loaders.one(hdf5, batch_size=4, config=config)
+    def test_where_the_dataset_is(self, hdf5, config, device):
+        loader = Loaders.one(hdf5, batch_size=4, config=config, device=device)
 
         if config.storage == "file":
             assert isinstance(loader.dataset, HDF5Dataset)
@@ -449,7 +470,7 @@ class TestConfig:
     def test_detected_without_gpu(self, hdf5):
         loader = Loaders.one(hdf5, batch_size=4, transform=chain(), device="cpu")
 
-        assert loader.config.device == torch.device("cpu")
+        assert loader.hardware.device == torch.device("cpu")
         assert loader.config.graphs_on == "workers"
         assert loader.config.loader_batch_size == 4
         assert loader.hardware.gpu_name is None
@@ -466,16 +487,27 @@ class TestConfig:
         assert sum(len(batch.num_atoms) for batch in again) == N
 
     def test_large_batch_must_be_a_multiple(self, hdf5):
-        config = LoaderConfig(torch.device("cpu"), "ram", 4, 6, 0, "device")
+        config = LoaderConfig("ram", 6, 0, "device")
 
-        with pytest.raises(ValueError, match="multiple"):
-            Loaders.one(hdf5, batch_size=4, config=config)
+        with pytest.raises(ValueError, match="multiple of the batch size, 4"):
+            Loaders.one(hdf5, batch_size=4, config=config, device="cpu")
 
     def test_dataset_in_memory_has_no_file(self, hdf5):
-        config = LoaderConfig(torch.device("cpu"), "file", 4, 4, 0, "workers")
+        config = LoaderConfig("file", 4, 0, "workers")
 
         with pytest.raises(ValueError, match="no file"):
-            Loaders.one(InMemoryDataset.from_hdf5(hdf5), batch_size=4, config=config)
+            Loaders.one(
+                InMemoryDataset.from_hdf5(hdf5),
+                batch_size=4,
+                config=config,
+                device="cpu",
+            )
+
+    def test_gpu_storage_needs_a_gpu(self, hdf5):
+        config = LoaderConfig("gpu", 4, 0, "device")
+
+        with pytest.raises(ValueError, match="give auto_loader a GPU"):
+            Loaders.one(hdf5, batch_size=4, config=config, device="cpu")
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="no GPU")
@@ -515,7 +547,7 @@ class TestProbe:
         loader = Loaders.one(hdf5, batch_size=4, transform=chain(), shuffle=True)
         config = loader.config
 
-        assert config.device.type == "cuda"
+        assert loader.hardware.device.type == "cuda"
         assert config.storage == "gpu"
         assert config.graphs_on == "device"
         assert config.loader_batch_size % 4 == 0

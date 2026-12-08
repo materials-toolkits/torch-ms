@@ -38,7 +38,8 @@ class InMemoryDataset(Dataset):
         transform: Optional transform applied to each batch of structures.
         sources: Name of each dataset the structures come from, by the value
             of Structures.source. Their position by default, "0" for a
-            dataset alone. See concat.
+            dataset alone. Given by concat and from_hdf5: the names of the
+            datasets combined by auto_loader are the ones of their Source.
 
     Examples:
         >>> structures = [Structures.diamond(), Structures.zincblende()] * 2
@@ -80,7 +81,6 @@ class InMemoryDataset(Dataset):
         hdf5_file: str | os.PathLike | HDF5Dataset,
         device: torch.device | str = "cpu",
         transform: Callable[[Structures], Structures] | None = None,
-        name: str | None = None,
     ) -> "InMemoryDataset":
         """Read a whole HDF5 file in memory.
 
@@ -89,18 +89,16 @@ class InMemoryDataset(Dataset):
                 a subset of a file, its structures only are read.
             device: Device of the structures, "cuda" for instance.
             transform: Optional transform applied to each batch of structures.
-            name: Name of the dataset, its source, see sources. The name of
-                the dataset of the file by default, see HDF5Dataset, else the
-                path of the file.
+
+        Returns:
+            The dataset, whose source is named after the path of the file.
         """
         if isinstance(hdf5_file, HDF5Dataset):
             dataset = hdf5_file.with_transform(None)
         else:
             dataset = HDF5Dataset(hdf5_file)
 
-        if name is None:
-            name = dataset.hdf5_file if dataset.name is None else dataset.name
-        sources = [name]
+        sources = [dataset.hdf5_file]
 
         if dataset.indices is not None:
             # some of the structures of the file only
@@ -141,9 +139,12 @@ class InMemoryDataset(Dataset):
     def concat(
         cls,
         datasets: Sequence["InMemoryDataset"],
+        names: Sequence[str] | None = None,
         transform: Callable[[Structures], Structures] | None = None,
     ) -> "InMemoryDataset":
         """One dataset with the structures of several, one after the other.
+
+        What auto_loader builds a set of several sources with.
 
         The datasets can hold crystals, molecules, or both: shuffled batches
         of the result mix them. It has every property of the datasets, NaN for
@@ -157,10 +158,13 @@ class InMemoryDataset(Dataset):
         Args:
             datasets: Datasets on the same device. Their transforms are not
                 kept.
+            names: Names of the sources of the result, one per source of the
+                datasets, in their order. The sources of the datasets by
+                default.
             transform: Optional transform applied to each batch of structures.
 
         Raises:
-            ValueError: If there is no dataset.
+            ValueError: If there is no dataset, or not one name per source.
 
         Examples:
             >>> crystals = InMemoryDataset(Structures.collate([Structures.diamond()] * 3))
@@ -170,6 +174,8 @@ class InMemoryDataset(Dataset):
             (5, tensor([False,  True]))
             >>> dataset.structures.source, dataset.sources
             (tensor([0, 0, 0, 1, 1]), ('0', '0'))
+            >>> InMemoryDataset.concat([crystals, molecules], ["c", "m"]).sources
+            ('c', 'm')
         """
         if len(datasets) == 0:
             raise ValueError("there must be at least one dataset")
@@ -185,6 +191,14 @@ class InMemoryDataset(Dataset):
         structures = Structures.collate(parts)
         sources = [name for dataset in datasets for name in dataset.sources]
 
+        if names is not None:
+            if len(names) != len(sources):
+                raise ValueError(
+                    f"the datasets have {len(sources)} sources, which must have "
+                    f"a name each: {list(names)}"
+                )
+            sources = list(names)
+
         return cls(structures, transform, sources)
 
     def device(self) -> torch.device:
@@ -197,24 +211,6 @@ class InMemoryDataset(Dataset):
         moved.structures = self.structures.to(device)
 
         return moved
-
-    def named(self, name: str) -> "InMemoryDataset":
-        """The same dataset, sharing its structures, with its source renamed.
-
-        Raises:
-            ValueError: If the dataset has several sources: its structures
-                keep the one they come from.
-        """
-        if len(self.sources) != 1:
-            raise ValueError(
-                f"the dataset has several sources, {list(self.sources)}: a name "
-                "is given to a dataset of one source"
-            )
-
-        other = copy.copy(self)
-        other.sources = (name,)
-
-        return other
 
     def with_transform(
         self, transform: Callable[[Structures], Structures] | None
@@ -346,12 +342,13 @@ class MixedDataset(InMemoryDataset):
     In a group the structures are in the order of the datasets: the ones of
     the first dataset, then the ones of the second.
 
-    Made by mix.
+    Made by MixedDataset.of, which is what auto_loader mixes the sources of
+    a set with.
 
     Attributes:
         sizes: Number of structures of each dataset.
         counts: Number of structures of each dataset in a group.
-        epoch: When an epoch ends, see mix.
+        epoch: When an epoch ends, see MixedDataset.of.
     """
 
     def __init__(
@@ -468,51 +465,58 @@ class MixedDataset(InMemoryDataset):
 
         return super().batches(batch_size, shuffle, drop_last, generator)
 
+    @classmethod
+    def of(
+        cls,
+        datasets: Sequence[InMemoryDataset],
+        counts: Sequence[int],
+        epoch: Epoch = "shortest",
+        *,
+        names: Sequence[str] | None = None,
+        transform: Callable[[Structures], Structures] | None = None,
+    ) -> "MixedDataset":
+        """Mix datasets, with a fixed number of structures of each one per batch.
 
-def mix(
-    datasets: Sequence[InMemoryDataset],
-    counts: Sequence[int],
-    epoch: Epoch = "shortest",
-    transform: Callable[[Structures], Structures] | None = None,
-) -> MixedDataset:
-    """Mix datasets, with a fixed number of structures of each one per batch.
+        A large dataset then does not drown a small one: every batch of
+        sum(counts) structures holds counts[i] structures of the dataset i.
 
-    A large dataset then does not drown a small one: every batch of
-    sum(counts) structures holds counts[i] structures of the dataset i.
+        Args:
+            datasets: Datasets in memory, on the same device. Their transforms
+                are not kept.
+            counts: Number of structures of each dataset in a batch.
+            epoch: When an epoch ends. "shortest": when a dataset cannot fill its
+                share of a batch any more, no structure is given twice, and with
+                a random order the larger datasets give other structures at each
+                epoch. "longest": when every structure of every dataset has been
+                given, the smaller datasets are gone through several times.
+            names: Names of the sources, see InMemoryDataset.concat.
+            transform: Optional transform applied to each batch of structures.
 
-    Args:
-        datasets: Datasets in memory, on the same device. Their transforms
-            are not kept.
-        counts: Number of structures of each dataset in a batch.
-        epoch: When an epoch ends. "shortest": when a dataset cannot fill its
-            share of a batch any more, no structure is given twice, and with
-            a random order the larger datasets give other structures at each
-            epoch. "longest": when every structure of every dataset has been
-            given, the smaller datasets are gone through several times.
-        transform: Optional transform applied to each batch of structures.
+        Returns:
+            The mixed dataset, read with batches. auto_loader builds it for a
+            LoaderSet with counts.
 
-    Returns:
-        The mixed dataset, to give to auto_loader or to read with batches.
+        Examples:
+            One crystal and two molecules per batch of 3: three batches, until
+            the crystals run out.
 
-    Examples:
-        One crystal and two molecules per batch of 3: three batches, until
-        the crystals run out.
+            >>> diamonds = Structures.collate([Structures.diamond()] * 3)
+            >>> crystals = InMemoryDataset(diamonds)
+            >>> waters = Structures.collate([Structures.water()] * 20)
+            >>> molecules = InMemoryDataset(waters)
+            >>> mixed = MixedDataset.of([crystals, molecules], [1, 2])
+            >>> [batch.num_atoms.tolist() for batch in mixed.batches(3, shuffle=True)]
+            [[8, 3, 3], [8, 3, 3], [8, 3, 3]]
 
-        >>> crystals = InMemoryDataset(Structures.collate([Structures.diamond()] * 3))
-        >>> molecules = InMemoryDataset(Structures.collate([Structures.water()] * 20))
-        >>> mixed = mix([crystals, molecules], [1, 2])
-        >>> [batch.num_atoms.tolist() for batch in mixed.batches(3, shuffle=True)]
-        [[8, 3, 3], [8, 3, 3], [8, 3, 3]]
+            Until every molecule has been given: the crystals are given again.
 
-        Until every molecule has been given: the crystals are given again.
+            >>> mixed = MixedDataset.of([crystals, molecules], [1, 2], epoch="longest")
+            >>> len(list(mixed.batches(3))), mixed.epoch_size()
+            (10, 30)
+        """
+        together = InMemoryDataset.concat(datasets, names=names)
+        sizes = [len(dataset) for dataset in datasets]
 
-        >>> mixed = mix([crystals, molecules], [1, 2], epoch="longest")
-        >>> len(list(mixed.batches(3))), mixed.epoch_size()
-        (10, 30)
-    """
-    together = InMemoryDataset.concat(datasets)
-    sizes = [len(dataset) for dataset in datasets]
-
-    return MixedDataset(
-        together.structures, sizes, counts, epoch, transform, together.sources
-    )
+        return cls(
+            together.structures, sizes, counts, epoch, transform, together.sources
+        )

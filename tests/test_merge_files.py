@@ -55,9 +55,7 @@ class TestMark:
         assert marking.verify(rows) == 4
 
         dataset = HDF5Dataset(marking.destination)
-        selections = Unique(children=(Leaf("unique"),)).select(
-            dataset, cache=False, device="cpu"
-        )
+        selections = Unique(children=(Leaf("unique"),)).select(dataset, cache=False)
         assert selections["unique"].tolist() == [0, 3, 4, 8]
 
     def test_a_structure_which_is_not_in_all(self, tmp_path, monkeypatch, unique_files):
@@ -102,4 +100,4 @@ class TestMerge:
 
         dataset = HDF5Dataset(merge.destination)
         fsr = CoreMofVariant("fsr", children=(Leaf("fsr"),))
-        assert fsr.select(dataset, cache=False, device="cpu")["fsr"].tolist() == [3, 4]
+        assert fsr.select(dataset, cache=False)["fsr"].tolist() == [3, 4]
