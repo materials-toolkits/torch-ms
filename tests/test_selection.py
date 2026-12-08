@@ -10,6 +10,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import types
 from dataclasses import dataclass
 
 import pytest
@@ -17,7 +18,13 @@ import torch
 import yaml
 
 from torchms.config import InvalidConfig
-from torchms.data import HDF5Dataset, InMemoryDataset, LoaderConfig, Structures
+from torchms.data import (
+    HDF5Dataset,
+    InMemoryDataset,
+    LoaderConfig,
+    Structures,
+    auto_loader,
+)
 from torchms.data.selection import (
     Branch,
     ByProperty,
@@ -401,6 +408,34 @@ class TestCache:
         )
         assert Selections.load(file).code[__name__] == "changed"
         assert Selections.load(file)["even"].tolist() == list(range(0, N, 4))
+
+    def test_a_module_without_file_computes_again(
+        self, dataset, storage, tmp_path, monkeypatch
+    ):
+        # a notebook, or code run from stdin
+        module = types.ModuleType("typed_in")
+        module.__file__ = "<stdin>"
+        monkeypatch.setitem(sys.modules, "typed_in", module)
+        assert Node.version("typed_in") == "unknown"
+
+        file = tmp_path / "selections.json"
+        run(dataset, pipeline(), storage, file)
+
+        version = Node.version
+        monkeypatch.setattr(
+            Node,
+            "version",
+            staticmethod(lambda name: "unknown" if name == __name__ else version(name)),
+        )
+        calls = []
+        assign = Below.assign
+        monkeypatch.setattr(
+            Below, "assign", lambda self, s: calls.append(1) or assign(self, s)
+        )
+
+        run(dataset, pipeline(), storage, file)
+        run(dataset, pipeline(), storage, file)
+        assert len(calls) > 0 and len(calls) % 2 == 0  # computed at both calls
 
     def test_the_version_of_a_module_in_git(self):
         head = subprocess.run(
@@ -835,3 +870,90 @@ class TestByProperty:
             {"torchms.data.selection.ByProperty": {"name": "x", "values": [1, 2]}}
         )
         assert loaded.values == (1.0, 2.0)
+
+
+class TestBound:
+    """Selections bound to their dataset give its parts, named after them."""
+
+    def test_the_part_of_a_selection(self, dataset, storage, tmp_path):
+        file = tmp_path / "selections.json"
+
+        for _ in range(2):  # computed, then read from the file
+            selections = run(dataset, pipeline(), storage, file)
+            six = selections.subset("six")
+
+            assert type(six) is type(dataset)
+            assert numbers(six[:]).tolist() == selections["six"].tolist() == [18, 24]
+
+    def test_named_after_the_selection(self, dataset, storage):
+        selections = run(dataset, pipeline(), storage)
+        low = selections.subset("low")
+
+        if storage == "ram":
+            assert low.sources == ("low",)
+        else:
+            assert low.name == "low"
+            # kept by what makes another dataset of it
+            assert low.subset([0]).name == low.filter(lambda s: s.num_atoms > 0).name
+            assert low.with_transform(None).name == "low"
+            assert InMemoryDataset.from_hdf5(low).sources == ("low",)
+
+    def test_a_dataset_of_several_sources_keeps_them(self, structures):
+        half = len(structures.num_atoms) // 2
+        together = InMemoryDataset.concat(
+            [
+                InMemoryDataset(structures.select(torch.arange(half)), sources=["a"]),
+                InMemoryDataset(
+                    structures.select(torch.arange(half, N)), sources=["b"]
+                ),
+            ]
+        )
+        selections = pipeline().select(together, cache=False, device="cpu")
+
+        assert selections.subset("six").sources == ("a", "b")
+
+    def test_read_from_a_file_alone(self, dataset, storage, tmp_path):
+        file = tmp_path / "selections.json"
+        run(dataset, pipeline(), storage, file)
+        loaded = Selections.load(file)
+
+        with pytest.raises(ValueError, match="not bound to a dataset"):
+            loaded.subset("six")
+
+        assert numbers(loaded.bind(dataset).subset("six")[:]).tolist() == [18, 24]
+
+        with pytest.raises(ValueError, match=f"{N} structures, not 2"):
+            loaded.bind(dataset.subset([0, 1]))
+
+    def test_an_unknown_selection(self, dataset, storage):
+        with pytest.raises(KeyError):
+            run(dataset, pipeline(), storage).subset("seven")
+
+    def test_the_dataset_is_not_saved_nor_compared(self, dataset, storage, tmp_path):
+        file = tmp_path / "selections.json"
+        selections = run(dataset, pipeline(), storage, file)
+
+        assert selections.dataset is dataset
+        assert "dataset" not in json.loads(file.read_text())
+        assert Selections.load(file).dataset is None
+
+        field = next(f for f in dataclasses.fields(Selections) if f.name == "dataset")
+        assert not field.compare and not field.repr
+
+    def test_the_parts_given_to_the_loader(self, dataset, storage):
+        selections = run(
+            dataset, Parity(children=(Leaf("even"), Leaf("odd"), Leaf("all"))), storage
+        )
+
+        loader = auto_loader(
+            [selections.subset("even"), selections.subset("odd")],
+            batch_size=4,
+            counts=[1, 3],
+            device="cpu",
+            config=LoaderConfig(torch.device("cpu"), "ram", 4, 4, 0, "device", []),
+        )
+
+        assert loader.dataset.sources == ("even", "odd")
+        for batch in loader:
+            assert batch.source.tolist() == [0, 1, 1, 1]
+            assert (numbers(batch) % 2 == batch.source).all()

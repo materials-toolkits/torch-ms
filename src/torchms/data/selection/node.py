@@ -224,7 +224,8 @@ class Node(ABC):
                 configuration is detected. The GPU if there is one by default.
 
         Returns:
-            The selections named in the pipeline, by name.
+            The selections named in the pipeline, by name, bound to the
+            dataset: Selections.subset gives the part of each one.
 
         Raises:
             ValueError: If two selections have the same name, if a node does
@@ -248,9 +249,10 @@ class Node(ABC):
                     f"{os.fspath(file)} holds the selections of another pipeline"
                 )
 
-            if saved.code == code:
+            # a module without file may have changed: computed again
+            if saved.code == code and "unknown" not in code.values():
                 # nothing to compute: the dataset is not loaded
-                return saved
+                return saved.bind(dataset)
 
         if config is None:
             config = detect_config(plain, batch_size, detect_hardware(device))
@@ -270,7 +272,7 @@ class Node(ABC):
         if file is not False:
             selections.save(file)
 
-        return selections
+        return selections.bind(dataset)
 
     def digest(self) -> str:
         """Short hash of the routes of the pipeline: its identity, in file names.
@@ -316,13 +318,15 @@ class Node(ABC):
         The commit of its git repository if git tracks its file, with a hash
         of the changes of the repository not committed yet if there are some:
         "<commit>" or "<commit>+<hash>". A hash of its file otherwise, for a
-        script or an installed package: "file <hash>".
+        script or an installed package: "file <hash>". "unknown" for a module
+        without file, a notebook or code run from stdin: its selections are
+        computed again at each call, see select.
 
         Args:
             module: Name of a module, imported.
         """
         file = getattr(sys.modules.get(module), "__file__", None)
-        if file is None:
+        if file is None or not os.path.isfile(file):
             return "unknown"
 
         directory = os.path.dirname(os.path.abspath(file))

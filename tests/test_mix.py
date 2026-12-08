@@ -240,8 +240,8 @@ class TestAutoLoader:
         """Half of the crystals, half of the molecules, one crystal for three molecules."""
         all_molecules = HDF5Dataset(files[1])
         split = Split((0.5, 0.5), children=(Leaf("half"), Leaf("rest")))
-        half = split.select(all_molecules, cache=False, device="cpu")["half"]
-        molecules = all_molecules.subset(half)
+        selections = split.select(all_molecules, cache=False, device="cpu")
+        molecules = selections.subset("half")
 
         loader = auto_loader(
             [files[0], molecules],

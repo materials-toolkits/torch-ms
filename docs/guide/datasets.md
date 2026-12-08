@@ -16,7 +16,7 @@ dataset = load_dataset("lematerial/unique", filter=Filter(maximum={"total_energy
 # 3. split it, the indices of the parts kept in a file
 split = Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test")))
 selections = split.select(dataset, cache="lematerial.selections.json")
-train = dataset.subset(selections["train"])
+train = selections.subset("train")
 
 # 4. batches of 128 crystals with their graph, on the GPU
 loader = auto_loader(train, batch_size=128, transform=AddRadiusGraph(5.0), shuffle=True)
@@ -173,7 +173,7 @@ The filter to start from for each dataset is in
 
 A split is a pipeline of selections (`torchms.data.selection`): a `Split` node cuts the
 dataset at random in parts of the fractions given, and each `Leaf` names a part. `select`
-gives the indices of each part, by name:
+gives the selections of the parts, by name, and `subset` the part of the dataset of each one:
 
 ```{.python notest}
 from torchms.data import Filter, load_dataset
@@ -184,15 +184,19 @@ dataset = load_dataset("qm9", filter=Filter(equal={"uncharacterized": 0}))
 split = Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test")))
 selections = split.select(dataset, cache="qm9.selections.json")
 
-train = dataset.subset(selections["train"])
-val = dataset.subset(selections["val"])
+train = selections.subset("train")
+val = selections.subset("val")
+selections["test"]                     # the indices of the test set
 ```
 
 - Every structure is in one part and only one.
 - The same seed gives the same split, with the same version of PyTorch.
 - Filter first, then split: the indices are positions in the dataset given to `select`, here
   the molecules the filter kept.
-- Each part is a dataset: it is read and given to `auto_loader` like any other.
+- Each part is a dataset: it is read and given to `auto_loader` like any other. It is named
+  after its selection: a loader of several parts gives their names in
+  `loader.dataset.sources`, `("train_a", "train_b")`, and the source of each structure in
+  `structures.source`.
 
 ### Keeping a split
 
@@ -207,6 +211,8 @@ nothing; they are computed again when the code of the pipeline changed.
   `cache=False` keeps nothing.
 - The file records the number of structures of the dataset: `select` raises an error for a
   dataset of another size, or for a file made by another pipeline.
+- The file read alone, `Selections.load("qm9.selections.json")`, has the indices only: bind
+  it to its dataset to get the parts, `selections.bind(dataset).subset("train")`.
 
 !!! note "A split saved after a filter"
     The indices are positions in the dataset which was split. A split saved after a filter
@@ -228,7 +234,7 @@ dataset = load_dataset("mp-20/all", filter=Filter(max_energy_above_hull=0.1))
 split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
 selections = split.select(dataset, cache="mp-20.selections.json")
 
-train = dataset.subset(selections["train"])
+train = selections.subset("train")
 ```
 
 - `StandardSplit` has a child per part, in their order: two for `alex-mp-20`, which has no

@@ -34,7 +34,9 @@ pipeline = SomeFilter(children=(
 
 # kept in mp-20.selections.<digest>.json, next to mp-20.hdf5
 selections = pipeline.select(HDF5Dataset("mp-20.hdf5"))
-selections["train"]  # indices of structures of the dataset
+selections["train"]         # indices of structures of the dataset
+selections.subset("train")  # the part of the dataset, named "train"
+loader = auto_loader(selections.subset("train"), batch_size=128)
 ```
 
 The datasets published in parts, mp-20 for instance, have a merged file, "all",

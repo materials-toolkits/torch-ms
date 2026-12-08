@@ -89,15 +89,18 @@ class InMemoryDataset(Dataset):
                 a subset of a file, its structures only are read.
             device: Device of the structures, "cuda" for instance.
             transform: Optional transform applied to each batch of structures.
-            name: Name of the dataset, its source, see sources. The path of
-                the file by default.
+            name: Name of the dataset, its source, see sources. The name of
+                the dataset of the file by default, see HDF5Dataset, else the
+                path of the file.
         """
         if isinstance(hdf5_file, HDF5Dataset):
             dataset = hdf5_file.with_transform(None)
         else:
             dataset = HDF5Dataset(hdf5_file)
 
-        sources = [dataset.hdf5_file if name is None else name]
+        if name is None:
+            name = dataset.hdf5_file if dataset.name is None else dataset.name
+        sources = [name]
 
         if dataset.indices is not None:
             # some of the structures of the file only
@@ -194,6 +197,24 @@ class InMemoryDataset(Dataset):
         moved.structures = self.structures.to(device)
 
         return moved
+
+    def named(self, name: str) -> "InMemoryDataset":
+        """The same dataset, sharing its structures, with its source renamed.
+
+        Raises:
+            ValueError: If the dataset has several sources: its structures
+                keep the one they come from.
+        """
+        if len(self.sources) != 1:
+            raise ValueError(
+                f"the dataset has several sources, {list(self.sources)}: a name "
+                "is given to a dataset of one source"
+            )
+
+        other = copy.copy(self)
+        other.sources = (name,)
+
+        return other
 
     def with_transform(
         self, transform: Callable[[Structures], Structures] | None
