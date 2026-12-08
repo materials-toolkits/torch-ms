@@ -13,13 +13,16 @@ In `fsr` the solvent bound to the metals is kept. Most structures of `fsr` are a
 with the same name up to its suffix.
 
 ```{.python notest}
-from torchms.data import load_dataset
-from torchms.data.selection import CoreMofVariant, Leaf
+from torchms.data import CoreMofVariant
+from torchms.data.selection import Branch, Keep, Leaf
 
-dataset = load_dataset("core-mof")        # both variants: 19,081 structures
-
-asr = CoreMofVariant("asr", children=(Leaf("asr"),)).select(dataset).subset("asr")
-fsr = CoreMofVariant("fsr", children=(Leaf("fsr"),)).select(dataset).subset("fsr")
+# the file holds both variants, 19,081 structures: keep one
+variants = Branch(children=(
+    Keep(CoreMofVariant("asr"), children=(Leaf("asr"),)),
+    Keep(CoreMofVariant("fsr"), children=(Leaf("fsr"),)),
+))
+selections = variants.select("core-mof")
+asr, fsr = selections.subset("asr"), selections.subset("fsr")
 ```
 
 !!! warning "A MOF is in the file once per variant"
@@ -49,10 +52,11 @@ The properties are the geometric ones of the table of the source, computed with 
 - **Very large cells.** One structure in ten has more than 690 atoms, 559 of `asr` have more
   than 1,000, and the largest has 10,560. The radius graph lists the pairs of atoms of a
   structure: at 5 Å a cell of 2,000 atoms takes 0.5 GB on a GPU, one of 5,000 atoms 3.3 GB.
-  Load it with `filter=Filter(max_atoms=500)` or use batches of a few structures.
+  Keep the smaller ones with `Keep(Filter(max_atoms=500))` or use batches of a few
+  structures.
 - **Nothing is filtered.** The 1,877 structures of `asr` and the 1,053 of `fsr` that the
   source set apart as disordered are kept, with `disorder` set to 1.
-  `filter=Filter(equal={"disorder": 0})` keeps the others.
+  `Keep(Filter(equal={"disorder": 0}))` keeps the others.
 - **Experimental structures are not relaxed**, and hydrogens can be missing.
 - **Atoms are in the order of the files.** 8 files of `asr` and 7 of `fsr` are not in P1:
   their symmetry operations were applied by pymatgen.
@@ -68,11 +72,13 @@ The properties are the geometric ones of the table of the source, computed with 
 at most 500 atoms.
 
 ```{.python notest}
-from torchms.data import Filter, load_dataset
-from torchms.data.selection import CoreMofVariant, Leaf
+from torchms.data import CoreMofVariant, Filter
+from torchms.data.selection import Keep, Leaf
 
-dataset = load_dataset("core-mof", filter=Filter(equal={"disorder": 0}, max_atoms=500))
-dataset = CoreMofVariant("asr", children=(Leaf("asr"),)).select(dataset).subset("asr")
+pipeline = Keep(CoreMofVariant("asr"), children=(
+    Keep(Filter(equal={"disorder": 0}, max_atoms=500), children=(Leaf("asr"),)),
+))
+asr = pipeline.select("core-mof").subset("asr")
 ```
 
 | Filter | Keeps, of `asr` / `fsr` |
@@ -87,7 +93,7 @@ dataset = CoreMofVariant("asr", children=(Leaf("asr"),)).select(dataset).subset(
 The limit on the atoms is a matter of memory, not of quality: raise it if your GPU allows,
 see the cost of the graphs above.
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

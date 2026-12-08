@@ -11,15 +11,19 @@ Castelli et al. (2012).
 | total | 18,928 |
 
 ```{.python notest}
-from torchms.data import load_dataset
+from torchms.data import LoaderSet, Source, auto_loader
 from torchms.data.selection import Leaf, StandardSplit
 
-dataset = load_dataset("perov-5")         # every structure, in one file
-
-# the published split
+# the published split, selected from the name: every structure is in one file
 split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
-selections = split.select(dataset)
-train = selections.subset("train")
+train, val, test = auto_loader(
+    Source("perov-5", split),
+    [
+        LoaderSet(128, parts=["perov-5/train"], shuffle=True),
+        LoaderSet(512, parts=["perov-5/val"]),
+        LoaderSet(512, parts=["perov-5/test"]),
+    ],
+)
 ```
 
 The dataset is one file: each structure has the property `split`, the part its source put it
@@ -47,11 +51,7 @@ The source has two heats of formation (`heat_all`, `heat_ref`) and two gaps (`di
 
 **No filter is needed**: every structure has its two labels and 5 atoms.
 
-```{.python notest}
-from torchms.data import Filter, load_dataset
-
-dataset = load_dataset("perov-5")                 # recommended: everything
-```
+The recommended filter is none: the published split as it is, see above.
 
 | Filter | Keeps, of `train` / `val` / `test` |
 |---|---|
@@ -62,7 +62,7 @@ dataset = load_dataset("perov-5")                 # recommended: everything
 Most perovskites of this dataset are metals with a positive heat of formation: the two filters
 above keep very little, and are there to study these structures, not to train on them.
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

@@ -11,14 +11,18 @@ their angles, as ALIGNN, M3GNet, CHGNet or DPA-3. It has no pretrained weights, 
 | Terms on three atoms and more | angles and dihedral angles |
 
 ```{.python notest}
-from torchms.data import load_dataset
+from torchms.data import LoaderSet, auto_loader
 from torchms.models.layers import LineGraphNetwork, line_graph_network
 
-model = LineGraphNetwork(line_graph_network.Config(order=2, radius=(5.0, 3.5)))
+model = LineGraphNetwork(line_graph_network.Config(order=2, radius=(5.0, 3.5))).to("cuda")
 
-# the graph and the triplets the network reads, attached when a structure is loaded
-dataset = load_dataset("mp-20", transform=model.transform())
-energy = model(dataset[:32])        # (32,)
+# the graph and the triplets the network reads, built on the GPU for each batch
+loader = auto_loader(
+    "mp-20", LoaderSet(128, transform=model.transform(), shuffle=True), device="cuda"
+)
+
+for structures in loader:                  # an epoch
+    energy = model(structures)             # (128,)
 ```
 
 The network does not build its graph. `model.transform()` gives the transform which attaches

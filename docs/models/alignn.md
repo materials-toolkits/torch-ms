@@ -21,12 +21,14 @@ reference script from jarvis-tools.
 | Largest difference with the original | 4.8e-7 eV/atom where both keep the same 12 neighbours, 0.012 elsewhere |
 
 ```{.python notest}
-from torchms.data import load_dataset
+from torchms.data import LoaderSet, auto_loader
 from torchms.models import ALIGNN
 
-dataset = load_dataset("mp-20", transform=ALIGNN.transform())
 model = ALIGNN.from_pretrained(device="cuda")
-formation_energy = model(dataset[:32].to("cuda"))        # (32,), eV/atom
+loader = auto_loader("mp-20", LoaderSet(128, transform=ALIGNN.transform()), device="cuda")
+
+for structures in loader:                  # on the GPU, with the graph built there
+    formation_energy = model(structures)   # (128,), eV/atom
 ```
 
 ## Comparison with the original

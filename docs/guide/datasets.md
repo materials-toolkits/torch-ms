@@ -1,55 +1,57 @@
 # Loading datasets
 
-Every dataset is published on Hugging Face in the same HDF5 format and is loaded by name. The
+Every dataset is published on Hugging Face in the same HDF5 format and is used by its name. The
 file is downloaded on the first call and cached by `huggingface_hub`.
 
 From a name to the batches of a training, in the order of this page:
 
 ```{.python notest}
-from torchms.data import Filter, auto_loader, load_dataset
-from torchms.data.selection import Leaf, Split, Unique
+from torchms.data import Filter, LoaderSet, Source, Unique, auto_loader
+from torchms.data.selection import Keep, Leaf, Split
 from torchms.graph.transforms import AddRadiusGraph
 
-# 1. load a dataset, here without the failed calculations
-dataset = load_dataset("lematerial", filter=Filter(maximum={"total_energy": 0.0}))
-
-# 2. a pipeline of selections: one structure per group of duplicates, then split at random.
-#    Computed on the first call, then read from a file of the cache.
-pipeline = Unique(children=(
-    Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test"))),
+# 1. a pipeline of selections: without the failed calculations, one structure per group of
+#    duplicates, then split at random
+pipeline = Keep(Filter(maximum={"total_energy": 0.0}), children=(
+    Keep(Unique(), children=(
+        Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test"))),
+    )),
 ))
-selections = pipeline.select(dataset)
-train = selections.subset("train")
 
-# 3. batches of 128 crystals with their graph, on the GPU
-loader = auto_loader(train, batch_size=128, transform=AddRadiusGraph(5.0), shuffle=True)
+# 2. the dataset by its name, with its pipeline: selected on the first call, then read from a
+#    file of the cache
+source = Source("lematerial", pipeline)
+
+# 3. a loader per set: its parts, "<source>/<leaf>", its batch size, its graphs
+train, val = auto_loader(
+    source,
+    [
+        LoaderSet(128, parts=["lematerial/train"], transform=AddRadiusGraph(5.0), shuffle=True),
+        LoaderSet(512, parts=["lematerial/val"], transform=AddRadiusGraph(5.0)),
+    ],
+)
 
 for epoch in range(10):
-    for structures in loader:
+    for structures in train:              # 128 crystals with their graph, on the GPU
         structures.graph.edge_index
         ...
 ```
 
-On LeMat-Bulk, 5.3 million structures, the filter takes about 3 seconds and setting up the
-loader 8, on a desktop with an RTX 4060; the training set is then 3.9 million structures held
-on the GPU.
+A name is all a dataset needs: `auto_loader` gives its batches, a pipeline selects from it.
 
-| Step | With | Section |
+| Want | With | Section |
 |---|---|---|
 | Choose a dataset | its name, `"mp-20"` | [Names](#names) |
-| Load it | `load_dataset`, `HDF5Dataset` | [Loading a dataset](#loading-a-dataset) |
-| Keep some structures | `Filter` | [Filtering a dataset](#filtering-a-dataset) |
-| Make a training, a validation and a test set | `Split`, `StandardSplit` | [Splitting a dataset](#splitting-a-dataset) |
-| Get the files a dataset was published in | `StandardSplit`, `Unique`, `CoreMofVariant` | [Published files](#published-files) |
-| Get batches for a training | `auto_loader` | [Training: `auto_loader`](#training-auto_loader) |
-| Train on several datasets | a list of sources, `counts` | [Several datasets](#several-datasets-crystals-and-molecules-together) |
-
-Filtering and splitting are optional: a name can go straight to `auto_loader`.
+| The batches of a dataset | `auto_loader("mp-20", LoaderSet(128))` | [Training: `auto_loader`](#training-auto_loader) |
+| Some structures, a training, a validation and a test set | a pipeline: `Keep`, `Split`, then `.select("mp-20")` | [Selecting structures: pipelines](#selecting-structures-pipelines) |
+| The files a dataset was published in | `StandardSplit`, `Keep(Unique())`, `Keep(CoreMofVariant(...))` | [Published files](#published-files) |
+| Several datasets, train, val and test sets | a list of `Source`, a list of `LoaderSet` | [Several datasets and sets](#several-datasets-and-sets) |
+| To look at a dataset, or to configure it yourself | `load_dataset` | [`load_dataset`](#load_dataset-looking-at-a-dataset-configuring-it-yourself) |
 
 ## Names
 
-Each dataset is one file, `all.hdf5` in its repository, and `load_dataset("mp-20")` gives
-every one of its structures.
+Each dataset is one file, `all.hdf5` in its repository, and its name gives every one of its
+structures: `auto_loader("mp-20", LoaderSet(128))`, `pipeline.select("mp-20")`.
 
 | Name | Kind | Structures | Published files, given back by | Page |
 |---|---|---|---|---|
@@ -59,21 +61,21 @@ every one of its structures.
 | `mpts-52` | inorganic materials | 40,476 | `train`, `val`, `test`: `StandardSplit` | [MPTS-52](../datasets/mpts-52.md) |
 | `alex-mp-20` | inorganic materials | 675,204 | `train`, `val`: `StandardSplit` | [Alex-MP-20](../datasets/alex-mp-20.md) |
 | `materials-project` | inorganic materials | 271,325 | | [Materials Project](../datasets/materials-project.md) |
-| `oqmd` | inorganic materials | 1,407,269 | `unique` (1,259,553): `Unique` | [OQMD](../datasets/oqmd.md) |
-| `lematerial` | inorganic materials | 5,335,299 | `unique` (4,927,038): `Unique` | [LeMat-Bulk](../datasets/lematerial.md) |
+| `oqmd` | inorganic materials | 1,407,269 | `unique` (1,259,553): `Keep(Unique())` | [OQMD](../datasets/oqmd.md) |
+| `lematerial` | inorganic materials | 5,335,299 | `unique` (4,927,038): `Keep(Unique())` | [LeMat-Bulk](../datasets/lematerial.md) |
 | `qmof` | MOFs | 20,372 | | [QMOF](../datasets/qmof.md) |
-| `core-mof` | MOFs | 19,081 | `asr`, `fsr`: `CoreMofVariant` | [CoRE MOF 2019](../datasets/core-mof.md) |
-| `core-mof-2024` | MOFs | 4,488 | `asr`, `fsr`, `ion`, `ncr`: `CoreMofVariant` | [CoRE MOF 2024](../datasets/core-mof-2024.md) |
+| `core-mof` | MOFs | 19,081 | `asr`, `fsr`: `Keep(CoreMofVariant(...))` | [CoRE MOF 2019](../datasets/core-mof.md) |
+| `core-mof-2024` | MOFs | 4,488 | `asr`, `fsr`, `ion`, `ncr`: `Keep(CoreMofVariant(...))` | [CoRE MOF 2024](../datasets/core-mof-2024.md) |
 | `qm9` | molecules | 133,885 | | [QM9](../datasets/qm9.md) |
 | `zinc250k` | molecules | 249,427 | | [ZINC250k](../datasets/zinc250k.md) |
 
 - Names are not case sensitive and `_` is accepted for `-`. An unknown name raises a `KeyError`
   listing the valid ones.
-- What a dataset was published in, several files, is a property of its structures, and a node
-  of a pipeline gives each file back: see [Published files](#published-files). The name of
-  such a file, `"mp-20/train"`, raises a `KeyError` which names its node.
-- **`core-mof` holds the same MOFs several times**, once per variant: take one with
-  `CoreMofVariant` before training on it.
+- What a dataset was published in, several files, is a property of its structures, and a
+  pipeline gives each file back: see [Published files](#published-files). The name of such a
+  file, `"mp-20/train"`, raises a `KeyError` which writes the pipeline.
+- **`core-mof` holds the same MOFs several times**, once per variant: keep one with
+  `Keep(CoreMofVariant(...))` before training on it.
 - ZINC20 in 3D and the MOFs of the Cambridge Structural Database are not published: see
   [Datasets to build yourself](../datasets/local.md).
 
@@ -85,262 +87,25 @@ dataset_url("oqmd")
 # 'https://huggingface.co/datasets/materials-toolkits/oqmd/resolve/main/all.hdf5'
 ```
 
-## Loading a dataset
-
-`load_dataset` gives the dataset itself, to read structures by their indices:
-
-```{.python notest}
-from torchms.data import load_dataset
-
-dataset = load_dataset("mp-20")           # every structure of mp-20
-
-one = dataset[0]             # a batch of one structure
-last = dataset[-1]
-batch = dataset[10:42]       # a slice
-batch = dataset[[20, 3, 8]]  # a list or a tensor of indices, in any order
-
-len(dataset)                 # number of structures
-```
-
-A dataset returns batches of [`Structures`](structures.md), in the order of the indices asked.
-
-### Other files
-
-A local file, a file of any other repository, or another version of a published one:
-
-```{.python notest}
-from torchms.data import HDF5Dataset
-
-dataset = HDF5Dataset("my_structures.hdf5")
-dataset = HDF5Dataset.from_hub("user/repository", "file.hdf5")
-dataset = load_dataset("oqmd", revision="main")      # options of hf_hub_download
-```
-
-The files a dataset was published in before stay in its repository, read by
-`HDF5Dataset.from_hub("materials-toolkits/mp-20", "train.hdf5")`: they hold the same
-structures as the pipelines of [Published files](#published-files).
-
-To make such a file from your own structures, see
-[Preprocessing your own data](preprocessing.md).
-
-## Filtering a dataset
-
-A `Filter` keeps the structures which pass its settings. It is given when a dataset is loaded,
-or applied to a dataset already loaded:
-
-```{.python notest}
-from torchms.data import Filter, load_dataset
-
-dataset = load_dataset("qm9", filter=Filter(equal={"uncharacterized": 0}))
-dataset = load_dataset("core-mof", filter=Filter(max_atoms=500, equal={"disorder": 0}))
-
-organic = dataset.filter(Filter(elements=(1, 6, 7, 8)))   # a dataset already loaded
-```
-
-| Setting | Keeps the structures |
-|---|---|
-| `min_atoms`, `max_atoms` | with a number of atoms in the range |
-| `elements` | made only of these atomic numbers |
-| `exclude_elements` | without these atomic numbers |
-| `periodic` | `True`: crystals only, `False`: molecules only |
-| `max_energy_above_hull` | not above this energy above the hull, in eV/atom |
-| `minimum`, `maximum` | `{"band_gap": 0.5}`: a label or a named property above, below a value |
-| `equal` | `{"disorder": 0}`: a label or a named property equal to a value |
-| `known` | `("total_energy",)`: with a value for these labels or properties |
-
-- A structure is kept if it passes **every** setting given.
-- A name is one of the four labels (`total_energy`, `formation_energy_per_atom`,
-  `energy_above_hull`, `band_gap`) or a named property of the dataset, listed on its page. An
-  unknown name raises a `KeyError`.
-- A structure without value for a label (`NaN`) does not pass a condition on it.
-
-The result is a dataset of the structures kept, in their order. It is read, split and given to
-`auto_loader` like any other.
-
-A filter keeps the same structures wherever the dataset is, and leaves it there: a dataset
-read from its file stays one (nothing is copied), a dataset in memory stays in memory, on its
-CPU or its GPU.
-
-For a condition a `Filter` cannot express, `dataset.filter` takes any function from
-`Structures` to a mask of the structures to keep, and `dataset.subset` the indices themselves:
-
-```{.python notest}
-small_cells = dataset.filter(lambda structures: structures.lattice.det().abs() < 100.0)
-first = dataset.subset(range(1000))
-```
-
-The filter to start from for each dataset is in
-[Recommended filters](../datasets/index.md#recommended-filters).
-
-## Splitting a dataset
-
-A split is a pipeline of selections (`torchms.data.selection`): a `Split` node cuts the
-dataset at random in parts of the fractions given, and each `Leaf` names a part. `select`
-gives the selections of the parts, by name, and `subset` the part of the dataset of each one:
-
-```{.python notest}
-from torchms.data import Filter, load_dataset
-from torchms.data.selection import Leaf, Split
-
-dataset = load_dataset("qm9", filter=Filter(equal={"uncharacterized": 0}))
-
-split = Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test")))
-selections = split.select(dataset)
-
-train = selections.subset("train")
-val = selections.subset("val")
-selections["test"]                     # the indices of the test set
-```
-
-- Every structure is in one part and only one.
-- The split of a benchmark, the training, validation and test sets of mp-20 for instance, is
-  given by `StandardSplit`: see [Published files](#published-files).
-- The same seed gives the same split, with the same version of PyTorch.
-- Filter first, then split: the indices are positions in the dataset given to `select`, here
-  the molecules the filter kept.
-- Each part is a dataset: it is read and given to `auto_loader` like any other. It is named
-  after its selection: a loader of several parts gives their names in
-  `loader.dataset.sources`, `("train_a", "train_b")`, and the source of each structure in
-  `structures.source`.
-
-### Keeping a split
-
-`select` keeps the selections in a JSON file: the indices of each part, the pipeline which
-made them and the version of its code. The next call reads them from the file and computes
-nothing; they are computed again when the code of the pipeline changed.
-
-The file is chosen from the dataset given to `select`, and named after the pipeline: the
-digest in its name is a hash of the pipeline, another pipeline (another seed for instance) has
-its own file.
-
-| Dataset | File of its selections |
-|---|---|
-| a file read whole | `mp-20.selections.<digest>.json`, next to the file |
-| some rows of a file: filtered, or a subset | `mp-20.rows-<hash>.selections.<digest>.json`, next to the file |
-| downloaded from Hugging Face (`load_dataset`) | `selections/<org>--<name>/<commit>/…` in the cache of torchms |
-| a file in a directory which cannot be written | `selections/local/<hash of its path>/…` in the cache of torchms |
-| held in memory | none: computed at each call |
-
-- The hash of the rows is the one of the rows kept, in their order: the same filter on the
-  same file reuses its file, another filter has its own.
-- The cache of torchms is `$TORCHMS_CACHE`, `~/.cache/torchms` by default. A dataset of
-  Hugging Face has a directory per revision, and cleaning the cache of Hugging Face does not
-  remove its selections.
-- `cache="file.json"` keeps them in the file given, `cache=False` keeps nothing.
-- The file records the number of structures of the dataset: `select` raises an error for a
-  dataset of another size, or for a file made by another pipeline.
-- The file read alone, `Selections.load(file)`, has the indices only: bind it to its dataset
-  to get the parts, `selections.bind(dataset).subset("train")`.
-
-!!! note "Filter in the pipeline, or when loading"
-    A filter given to `load_dataset` runs at each call, a `Filter` node of the pipeline is
-    computed once and kept with the selections. A file given with `cache=` after a filter must
-    be read after the same filter: the size of the dataset is checked, not the filter.
-
-## Published files
-
-Every dataset is one file. What its source published as several files is a property of its
-structures, and a node of a pipeline gives each file back:
-
-| Datasets | Property | Values | Node |
-|---|---|---|---|
-| `perov-5`, `carbon-24`, `mp-20`, `mpts-52` | `split` | 0 `train`, 1 `val`, 2 `test` | `StandardSplit` |
-| `alex-mp-20` | `split` | 0 `train`, 1 `val` | `StandardSplit` |
-| `oqmd`, `lematerial` | `unique` | 1 for the structure kept among its duplicates, 0 for the others | `Unique` |
-| `core-mof` | `variant` | 0 `asr`, 1 `fsr` | `CoreMofVariant` |
-| `core-mof-2024` | `variant` | 0 `asr`, 1 `fsr`, 2 `ion`, 3 `ncr` | `CoreMofVariant` |
-
-The nodes are the ones of any pipeline: a filter before them applies to every file, and they
-are followed by other nodes. Their selections are kept like the ones of any pipeline (see
-[Keeping a split](#keeping-a-split)).
-
-### The split of a benchmark: `StandardSplit`
-
-The training, validation and test sets of perov-5, carbon-24, mp-20, mpts-52 and alex-mp-20,
-the ones their results are reported on. A child per part, in their order:
-
-```{.python notest}
-from torchms.data import load_dataset
-from torchms.data.selection import Leaf, StandardSplit
-
-dataset = load_dataset("mp-20")
-
-split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
-selections = split.select(dataset)
-
-train = selections.subset("train")      # 27,136 structures, the published train.hdf5
-test = selections.subset("test")        # 9,046
-```
-
-- `alex-mp-20` has no test set: two children, `train` and `val`.
-- A structure whose part has no child raises an error, nothing is dropped.
-- A filter of the whole dataset filters every part the same way, but the parts are then not
-  the ones of the benchmark: results are not comparable with the published ones.
-- `StandardSplit` is a `ByProperty` on the property `split`: `ByProperty(name, values)` gives
-  each structure to the child of the value of one of its properties, of any dataset.
-
-### Without duplicates: `Unique`
-
-OQMD and LeMat-Bulk hold structures which are the same material computed several times.
-`Unique` keeps one of each group, the one of lowest energy per atom (see the pages of
-[OQMD](../datasets/oqmd.md) and [LeMat-Bulk](../datasets/lematerial.md) for how a group is
-made):
-
-```{.python notest}
-from torchms.data import load_dataset
-from torchms.data.selection import Leaf, Split, Unique
-
-dataset = load_dataset("lematerial")                 # 5,335,299 structures
-
-unique = Unique(children=(Leaf("unique"),))
-dataset_unique = unique.select(dataset).subset("unique")   # 4,927,038
-
-# without duplicates, then split at random: a duplicate is never on both sides
-pipeline = Unique(children=(
-    Split((0.9, 0.1), seed=0, children=(Leaf("train"), Leaf("val"))),
-))
-```
-
-### A variant of CoRE MOF: `CoreMofVariant`
-
-The structures of CoRE MOF are cleaned in several ways, each a variant of the same MOF:
-`asr` (all solvent removed), `fsr` (free solvent removed) and, for CoRE MOF 2024, `ion` and
-`ncr` (not computation-ready). **The file holds a MOF once per variant**: take the variant
-you want before anything else.
-
-```{.python notest}
-from torchms.data import Filter, load_dataset
-from torchms.data.selection import Branch, CoreMofVariant, Leaf
-
-dataset = load_dataset("core-mof", filter=Filter(max_atoms=500))
-
-asr = CoreMofVariant("asr", children=(Leaf("asr"),))
-train = asr.select(dataset).subset("asr")
-
-# several variants, each its own selection
-both = Branch(children=(
-    CoreMofVariant("asr", children=(Leaf("asr"),)),
-    CoreMofVariant("fsr", children=(Leaf("fsr"),)),
-))
-```
-
 ## Training: `auto_loader`
 
 `auto_loader` gives the batches of a training. It looks at the CPU cores, the RAM and the GPU
 of the machine and loads the dataset the fastest way it can:
 
 ```{.python notest}
-from torchms.data import auto_loader
+from torchms.data import LoaderSet, auto_loader
 from torchms.data.augmentation import LatticeRotation
 from torchms.graph.transforms import AddRadiusGraph
 
 loader = auto_loader(
     "mp-20",
-    batch_size=128,
-    transform=AddRadiusGraph(5.0),   # optional: graphs, see the Graphs page
-    augment=LatticeRotation(),       # optional: augmentations, before the graphs
-    shuffle=True,
-    device="cuda",                   # optional: the GPU by default if there is one
+    LoaderSet(
+        128,
+        transform=AddRadiusGraph(5.0),   # optional: graphs, see the Graphs page
+        augment=LatticeRotation(),       # optional: augmentations, before the graphs
+        shuffle=True,
+    ),
+    device="cuda",                       # optional: the GPU by default if there is one
 )
 
 for epoch in range(10):
@@ -355,25 +120,38 @@ loader is iterated once per epoch and has a length. Setting it up takes about a 
 
 ### What it loads
 
-The source is the name of a dataset, the path of an HDF5 file, or a dataset, such as a part
-given by a pipeline:
+`auto_loader(sources, sets, device=None, probe=True)` takes what to load, then the loaders to
+make. The sources are the name of a dataset or the path of an HDF5 file, a `Source`, a dataset
+with its pipeline, or a list of them:
 
 ```{.python notest}
-auto_loader("mp-20", batch_size=128)                   # every structure of a dataset
-auto_loader("my_structures.hdf5", batch_size=128)      # a local file
-auto_loader(selections.subset("train"), batch_size=128)   # a part, see Splitting a dataset
-auto_loader("mp-20", batch_size=128, filter=Filter(max_energy_above_hull=0.0))
+auto_loader("mp-20", LoaderSet(128))                     # every structure of a dataset
+auto_loader("my_structures.hdf5", LoaderSet(128))        # a local file, the source "my_structures"
+auto_loader(Source("mp-20", split), [LoaderSet(128, parts=["mp-20/train"]), ...])  # its parts
+auto_loader([Source("mp-20", split), Source("qm9", clean)], {"train": ..., ...})   # several
 ```
 
-| Argument | |
+The loaders come back in the shape of `sets`: one loader for a `LoaderSet`, a list in its
+order for a list, a dict by name for a dict.
+
+A `LoaderSet` holds what a loader is:
+
+| Field | |
 |---|---|
 | `batch_size` | structures per batch |
+| `parts` | the parts it takes, `"<source>/<leaf>"`, one after the other: see [Several datasets and sets](#several-datasets-and-sets). Without it, every source, which then have no pipeline |
+| `ratio` | the parts in fixed shares in every batch, see [below](#a-fixed-share-of-each-part-in-every-batch) |
 | `transform` | [graph transforms](graphs.md#graphs-as-transforms), chained with `Compose` |
 | `augment` | [augmentations](augmentation.md), applied before the graphs |
-| `filter` | a [`Filter`](#filtering-a-dataset), applied before everything else |
 | `shuffle`, `drop_last`, `generator` | as for a `DataLoader` |
-| `device` | device of the batches, the GPU by default if there is one |
-| `counts`, `epoch` | for a list of sources, see [below](#a-fixed-share-of-each-dataset-in-every-batch) |
+| `epoch` | when an epoch of a `ratio` ends |
+| `config` | a configuration of the loader instead of the one detected, see [What it chooses](#what-it-chooses) |
+
+`device` is the device of the batches, the GPU by default if there is one. A revision of a
+published dataset is given to its source, `Source("mp-20", revision="<commit>")`.
+
+`auto_loader` does not drop structures: what is kept is chosen by a pipeline, see
+[Selecting structures](#selecting-structures-pipelines).
 
 ### What it chooses
 
@@ -403,71 +181,435 @@ How it chooses, how to change one of its choices, and the pieces to build a load
 (`DataLoader`, `OnDevice`, `InMemoryDataset`) are in the design note
 [Loader and graph construction](../design/loader.md).
 
-## Several datasets, crystals and molecules together
+## Selecting structures: pipelines
 
-Give a list of sources. The datasets are loaded together in memory and, with `shuffle=True`,
-every batch mixes their structures. Here the training set of MP-20 and QM9:
+A pipeline of selections (`torchms.data.selection`) says which structures of a dataset are
+used, and how they are split. It is made of nodes, each one given a selection of structures
+and giving a part of it to each of its children; a `Leaf` names the selection given to it.
+`select` takes the name of a dataset, a file or a dataset, and gives the selections by name:
 
 ```{.python notest}
-from torchms.data import auto_loader, load_dataset
+from torchms.data import Filter
+from torchms.data.selection import Keep, Leaf, Split
+
+pipeline = Keep(Filter(equal={"uncharacterized": 0}), children=(
+    Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test"))),
+))
+selections = pipeline.select("qm9")
+
+selections["test"]                     # the indices of the test set in qm9
+train = selections.subset("train")     # the part of the dataset
+```
+
+| Node | Gives its children |
+|---|---|
+| `Keep(condition)` | one child: the structures which pass the condition |
+| `Split(fractions, seed)` | a random part of the selection to each child |
+| `StandardSplit()` | the published split of a benchmark, see [Published files](#published-files) |
+| `ByProperty(name, values)` | each structure to the child of the value of one of its properties |
+| `Branch()` | the whole selection to every child: to name a selection and cut it again |
+| `Leaf(name)` | no child: names the selection |
+
+The selections are computed once and kept in a file, see
+[Keeping the selections](#keeping-the-selections).
+
+### Keeping structures: `Keep` and conditions
+
+`Keep` keeps the structures which pass a condition. A condition is called on a batch of
+structures and gives the mask of the ones kept: `Filter`, `Unique` and `CoreMofVariant` of
+`torchms.data`, or one of your own.
+
+```{.python notest}
+from torchms.data import Filter
+from torchms.data.selection import Keep, Leaf
+
+small = Keep(Filter(max_atoms=500, equal={"disorder": 0}), children=(Leaf("small"),))
+small.select("core-mof").subset("small")
+```
+
+A `Filter` keeps the structures which pass its settings:
+
+| Setting | Keeps the structures |
+|---|---|
+| `min_atoms`, `max_atoms` | with a number of atoms in the range |
+| `elements` | made only of these atomic numbers |
+| `exclude_elements` | without these atomic numbers |
+| `periodic` | `True`: crystals only, `False`: molecules only |
+| `max_energy_above_hull` | not above this energy above the hull, in eV/atom |
+| `minimum`, `maximum` | `{"band_gap": 0.5}`: a label or a named property above, below a value |
+| `equal` | `{"disorder": 0}`: a label or a named property equal to a value |
+| `known` | `("total_energy",)`: with a value for these labels or properties |
+
+- A structure is kept if it passes **every** setting given.
+- A name is one of the four labels (`total_energy`, `formation_energy_per_atom`,
+  `energy_above_hull`, `band_gap`) or a named property of the dataset, listed on its page. An
+  unknown name raises a `KeyError`.
+- A structure without value for a label (`NaN`) does not pass a condition on it.
+
+The filter to start from for each dataset is in
+[Recommended filters](../datasets/index.md#recommended-filters).
+
+For a condition a `Filter` cannot express, write a frozen dataclass called on the structures:
+
+```{.python notest}
+from dataclasses import dataclass
+
+import torch
+
+from torchms.data import Structures
+
+
+@dataclass(frozen=True)
+class SmallCell:
+    volume: float = 100.0
+
+    def __call__(self, structures: Structures) -> torch.Tensor:
+        return structures.lattice.det().abs() < self.volume
+
+
+pipeline = Keep(SmallCell(), children=(Leaf("small"),))
+```
+
+A dataclass and not a function: its class and its settings are what the pipeline is, they
+name the file of its selections and are written with it. `Keep` refuses a `lambda`. Its code is
+tracked like the one of the nodes: when it changes, the selections are computed again.
+
+### Splitting: `Split`
+
+`Split` cuts its selection at random in parts of the fractions given, one child per part:
+
+```{.python notest}
+split = Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test")))
+```
+
+- Every structure is in one part and only one.
+- The same seed gives the same split, with the same version of PyTorch.
+- After a `Keep`, it splits the structures kept: the indices are always positions in the
+  dataset given to `select`.
+- The split of a benchmark, the training, validation and test sets of mp-20 for instance, is
+  given by `StandardSplit`: see [Published files](#published-files).
+- Each part is a dataset, `selections.subset(name)`, named after its selection. To train,
+  give the pipeline to `auto_loader` instead, `Source("qm9", pipeline)`, and the parts to its
+  sets, `"qm9/train"`: see [Several datasets and sets](#several-datasets-and-sets).
+
+### Keeping the selections
+
+`select` keeps the selections in a JSON file: the indices of each one, the pipeline which made
+them and the version of its code, its conditions included. The next call reads them from the
+file, without reading the dataset; they are computed again when the code changed.
+
+The file is chosen from the source given to `select`, and named after the pipeline: the digest
+in its name is a hash of the pipeline, another pipeline (another seed, another filter) has its
+own file.
+
+| Source | File of its selections |
+|---|---|
+| a name, `"mp-20"` | `selections/<org>--<name>/<commit>/…` in the cache of torchms |
+| a file, `"mp-20.hdf5"` | `mp-20.selections.<digest>.json`, next to the file |
+| some rows of a file: a part, a subset | `mp-20.rows-<hash>.selections.<digest>.json`, next to the file |
+| a file in a directory which cannot be written | `selections/local/<hash of its path>/…` in the cache of torchms |
+| a dataset held in memory | none: computed at each call |
+
+- The cache of torchms is `$TORCHMS_CACHE`, `~/.cache/torchms` by default. A dataset of
+  Hugging Face has a directory per revision, and cleaning the cache of Hugging Face does not
+  remove its selections.
+- `cache="file.json"` keeps them in the file given, `cache=False` keeps nothing.
+- The file records the number of structures of the dataset: `select` raises an error for a
+  dataset of another size, or for a file made by another pipeline.
+- The file read alone, `Selections.load(file)`, has the indices only: bind it to its dataset
+  to get the parts, `selections.bind(dataset).subset("train")`.
+
+### Pipelines in YAML
+
+`pipeline.save("pipeline.yaml")` writes a pipeline, `Node.load("pipeline.yaml")` reads it back.
+A node is the import path of its class with its settings and its children, a condition the
+import path of its class with the settings which differ from their defaults:
+
+```yaml
+torchms.data.selection.node.Keep:
+  condition:
+    torchms.data.filters.Filter:
+      maximum: {total_energy: 0.0}
+  children:
+    - torchms.data.selection.node.Keep:
+        condition: {torchms.data.filters.Unique: {}}
+        children:
+          - torchms.data.selection.split.Split:
+              fractions: [0.8, 0.1, 0.1]
+              seed: 0
+              children: [train, val, test]
+```
+
+Loading a pipeline imports the modules it names: load trusted files only.
+
+## Published files
+
+Every dataset is one file. What its source published as several files is a property of its
+structures, and a pipeline gives each file back:
+
+| Datasets | Property | Values | Node |
+|---|---|---|---|
+| `perov-5`, `carbon-24`, `mp-20`, `mpts-52` | `split` | 0 `train`, 1 `val`, 2 `test` | `StandardSplit` |
+| `alex-mp-20` | `split` | 0 `train`, 1 `val` | `StandardSplit` |
+| `oqmd`, `lematerial` | `unique` | 1 for the structure kept among its duplicates, 0 for the others | `Keep(Unique())` |
+| `core-mof` | `variant` | 0 `asr`, 1 `fsr` | `Keep(CoreMofVariant(...))` |
+| `core-mof-2024` | `variant` | 0 `asr`, 1 `fsr`, 2 `ion`, 3 `ncr` | `Keep(CoreMofVariant(...))` |
+
+They are the nodes of any pipeline: a `Keep` before them applies to every file, and they are
+followed by other nodes. Their selections are kept like the ones of any pipeline.
+
+### The split of a benchmark: `StandardSplit`
+
+The training, validation and test sets of perov-5, carbon-24, mp-20, mpts-52 and alex-mp-20,
+the ones their results are reported on. A child per part, in their order:
+
+```{.python notest}
 from torchms.data.selection import Leaf, StandardSplit
 
 split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
-mp20 = split.select(load_dataset("mp-20"))
+selections = split.select("mp-20")
 
-loader = auto_loader(
-    [mp20.subset("train"), "qm9"],
-    batch_size=128,
-    transform=AddRadiusGraph(5.0),
-    shuffle=True,
-)
-
-for structures in loader:
-    crystal = structures.pbc.all(dim=1)       # (128,): False for the molecules
-    structures.properties["homo"]             # NaN for the crystals
-    structures.source                         # (128,): 0 for the crystals, 1 for qm9
+train = selections.subset("train")      # 27,136 structures, the published train.hdf5
+test = selections.subset("test")        # 9,046
 ```
 
-- A source is a name, a file, or a dataset: a part given by a pipeline for instance.
-- `filter` takes one filter for all the sources, or a list with one per source (`None` for a
-  source which is not filtered).
-- A batch has the properties of all the datasets, `NaN` for the structures of a dataset
-  without them.
-- `structures.source` gives the source of each structure, its position in the list, and
-  `loader.dataset.sources` their names: `("train", "qm9")`, a part being named after its
-  selection. A loss can route
-  each structure to the head of its dataset, or take a label from some sources only:
-  energies of different functionals are not compared.
-- The graph of a molecule has no periodic image: its `edge_shift` is zero. See
-  [Periodicity](../design/periodicity.md).
-- The datasets are held in memory together: `auto_loader` raises an error if they do not fit.
+- `alex-mp-20` has no test set: two children, `train` and `val`.
+- A structure whose part has no child raises an error, nothing is dropped.
+- A `Keep` before it filters every part the same way, but the parts are then not the ones of
+  the benchmark: results are not comparable with the published ones.
+- `StandardSplit` is a `ByProperty` on the property `split`: `ByProperty(name, values)` gives
+  each structure to the child of the value of one of its properties, of any dataset.
 
-### A fixed share of each dataset in every batch
+### Without duplicates: `Keep(Unique())`
 
-With a list alone, the proportions in a batch are the sizes of the datasets: the 27,136
-crystals of the training set of MP-20 are drowned in the 249,427 molecules of ZINC250k.
-`counts` gives the number of structures of each source in every batch:
+OQMD and LeMat-Bulk hold structures which are the same material computed several times.
+`Unique` keeps one of each group, the one of lowest energy per atom (see the pages of
+[OQMD](../datasets/oqmd.md) and [LeMat-Bulk](../datasets/lematerial.md) for how a group is
+made):
 
 ```{.python notest}
-loader = auto_loader(
-    [mp20.subset("train"), "zinc250k"],
-    batch_size=128,
-    counts=[64, 64],                   # 64 crystals and 64 molecules in every batch
-    transform=AddRadiusGraph(5.0),
-    shuffle=True,
-)
+from torchms.data import Unique
+from torchms.data.selection import Keep, Leaf, Split
+
+unique = Keep(Unique(), children=(Leaf("unique"),))
+unique.select("lematerial").subset("unique")       # 4,927,038 of 5,335,299
+
+# without duplicates, then split at random: a duplicate is never on both sides
+pipeline = Keep(Unique(), children=(
+    Split((0.9, 0.1), seed=0, children=(Leaf("train"), Leaf("val"))),
+))
 ```
 
-- `counts` must sum to `batch_size`. Every batch is full.
-- In a batch the structures are grouped by source, in the order of the list: here the 64
-  crystals, then the 64 molecules.
+### A variant of CoRE MOF: `Keep(CoreMofVariant(...))`
+
+The structures of CoRE MOF are cleaned in several ways, each a variant of the same MOF:
+`asr` (all solvent removed), `fsr` (free solvent removed) and, for CoRE MOF 2024, `ion` and
+`ncr` (not computation-ready). **The file holds a MOF once per variant**: keep the variant
+you want before anything else.
+
+```{.python notest}
+from torchms.data import CoreMofVariant, Filter
+from torchms.data.selection import Branch, Keep, Leaf
+
+asr = Keep(CoreMofVariant("asr"), children=(
+    Keep(Filter(max_atoms=500), children=(Leaf("asr"),)),
+))
+train = asr.select("core-mof").subset("asr")
+
+# several variants, each its own selection
+both = Branch(children=(
+    Keep(CoreMofVariant("asr"), children=(Leaf("asr"),)),
+    Keep(CoreMofVariant("fsr"), children=(Leaf("fsr"),)),
+))
+```
+
+## Several datasets and sets
+
+To train on several datasets, each with its own pipeline, and to make the training, validation
+and test loaders at once: give the sources in a list, then the sets. Here the published split
+of MP-20 with QM9 split at random, and the molecules of ZINC250k in training only:
+
+```{.python notest}
+from torchms.data import Filter, LoaderSet, Source, auto_loader
+from torchms.data.augmentation import LatticeRotation
+from torchms.data.selection import Keep, Leaf, Split, StandardSplit
+from torchms.graph.transforms import AddRadiusGraph
+
+split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
+clean = Keep(Filter(equal={"uncharacterized": 0}), children=(
+    Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test"))),
+))
+
+loaders = auto_loader(
+    [
+        Source("mp-20", split),                       # published, by its name
+        Source("qm9", clean),
+        Source("zinc250k"),                           # no pipeline: every structure
+        Source("data/my_mofs.hdf5", clean),           # a local file: the source "my_mofs"
+    ],
+    {
+        "train": LoaderSet(
+            batch_size=128,
+            ratio={"mp-20/train": 0.5, "qm9/train": 0.25, "zinc250k": 0.125, "my_mofs/train": 0.125},
+            transform=AddRadiusGraph(5.0),
+            augment=LatticeRotation(),
+            shuffle=True,
+        ),
+        "val": LoaderSet(512, parts=["mp-20/val", "qm9/val", "my_mofs/val"],
+                         transform=AddRadiusGraph(5.0)),
+        "test": LoaderSet(512, parts=["mp-20/test"], transform=AddRadiusGraph(5.0)),
+    },
+)
+
+for structures in loaders["train"]:
+    crystal = structures.pbc.all(dim=1)       # (128,): False for the molecules
+    structures.properties["homo"]             # NaN for the crystals
+    structures.source                         # (128,): the position of its part in the set
+```
+
+**Sources.** `Source(dataset, pipeline=None, name=None, revision=None)`:
+
+| Field | |
+|---|---|
+| `dataset` | the name of a published dataset, the path of an HDF5 file, or a dataset object without transform (one of `load_dataset`, an `InMemoryDataset`) |
+| `pipeline` | a pipeline, or the path of its YAML file. It is selected once and kept, as by `select`. Without a pipeline, the source gives every structure |
+| `name` | the name of the source in the parts: by default the name of a published dataset, `"mp-20"`, or the stem of a file, `"my_mofs"`. A dataset object is named, `Source(dataset, pipeline, name="mine")` |
+| `revision` | the revision of a published dataset on Hugging Face |
+
+Two sources of the same name are an error: name one of them.
+
+**Parts.** A part is named `"<source>/<leaf>"`: a source and a selection of its pipeline,
+`"mp-20/train"`. A source without a pipeline is named alone, `"zinc250k"`. Sets choose their
+parts freely: a set can take `"mp-20/train"` with `"lematerial/unique"`.
+
+**Sets.** A `LoaderSet` (see [What it loads](#what-it-loads)) gives at most one of `ratio` and
+`parts`; without them it takes every source, which then have no pipeline. Fractions are
+rounded so that they sum to the batch size: 0.33, 0.33 and 0.34 of 100 are 33, 33 and 34
+structures.
+
+- `auto_loader` returns the loaders in the shape of `sets`: here by name, `loaders["train"]`.
+- The hardware is detected once, and where the datasets live (GPU, RAM or file) is decided
+  for the structures of every set together. Several parts in a set are held in memory
+  together: `auto_loader` raises an error if they do not fit.
+- **A structure of a source in two sets is an error**: two leaves of a `Branch` which overlap,
+  or a source without a pipeline in two sets. A set which reuses structures on purpose, the
+  training set evaluated again, is made by another call.
+- `loader.dataset.sources` names the parts of the set, `("mp-20/train", "qm9/train", ...)`,
+  and `structures.source` gives the position of the part of each structure. A loss can route
+  each structure to the head of its dataset, or take a label from some sources only:
+  energies of different functionals are not compared.
+- A batch has the properties of all the datasets, `NaN` for the structures of a dataset
+  without them. The graph of a molecule has no periodic image: its `edge_shift` is zero. See
+  [Periodicity](../design/periodicity.md).
+- Unknown sources or leaves, a source with a pipeline named alone, a leaf asked of a source
+  without one, raise an error listing what there is.
+
+### A fixed share of each part in every batch
+
+Without a ratio, the proportions in a batch are the sizes of the parts: the 27,136 crystals of
+the training set of MP-20 would be drowned in the 249,427 molecules of ZINC250k. With
+`ratio={"mp-20/train": 0.5, "zinc250k": 0.5}`, every batch of 128 holds 64 of each. Every batch
+is full, and in a batch the structures are grouped by part, in the order of the ratio.
 
 `epoch` says when an epoch ends:
 
 | `epoch` | An epoch ends | Here |
 |---|---|---|
-| `"shortest"`, the default | when a source cannot fill its share any more. No structure is given twice, and with `shuffle=True` the larger source gives other structures at each epoch. | 424 batches: every crystal, 27,136 of the molecules |
-| `"longest"` | when every structure of every source has been given. The smaller sources are gone through several times. | 3,898 batches: every molecule, the crystals about nine times |
+| `"shortest"`, the default | when a part cannot fill its share any more. No structure is given twice, and with `shuffle=True` the larger part gives other structures at each epoch. | 424 batches: every crystal, 27,136 of the molecules |
+| `"longest"` | when every structure of every part has been given. The smaller parts are gone through several times. | 3,898 batches: every molecule, the crystals about nine times |
+
+### From a configuration file
+
+Sources and sets are plain values, but for the transforms and the augmentations:
+
+```yaml
+sources:
+  - {dataset: mp-20, pipeline: pipelines/mp20.yaml}
+  - {dataset: zinc250k}
+sets:
+  train: {batch_size: 128, shuffle: true, ratio: {mp-20/train: 0.5, zinc250k: 0.5}}
+  val: {batch_size: 512, parts: [mp-20/val]}
+```
+
+```{.python notest}
+config = yaml.safe_load(open("train.yaml"))
+graphs = AddRadiusGraph(5.0)
+
+loaders = auto_loader(
+    [Source(**source) for source in config["sources"]],
+    {name: LoaderSet(**loader, transform=graphs) for name, loader in config["sets"].items()},
+)
+```
+
+The pipeline files are the ones `pipeline.save("pipelines/mp20.yaml")` writes.
+
+### Every structure of several datasets
+
+A set without `parts` nor `ratio` takes every source, one after the other:
+`auto_loader(["mp-20", "qm9"], LoaderSet(128, shuffle=True))` gives one loader of the
+structures of both, `loader.dataset.sources == ("mp-20", "qm9")`. It is for sources without a
+pipeline: with one, the set names the parts it takes.
+
+## `load_dataset`: looking at a dataset, configuring it yourself
+
+You do not need `load_dataset` to train or to select: `auto_loader` and `select` take the
+name. It gives the dataset itself, for two things:
+
+- to look at a dataset: its size, its properties, some of its structures;
+- to choose yourself what is otherwise chosen for you: a revision or a token of Hugging Face,
+  a transform, the way the dataset is read, your own `DataLoader`.
+
+### Looking at a dataset
+
+```{.python notest}
+from torchms.data import load_dataset
+
+dataset = load_dataset("mp-20")           # every structure of mp-20
+
+one = dataset[0]             # a batch of one structure
+last = dataset[-1]
+batch = dataset[10:42]       # a slice
+batch = dataset[[20, 3, 8]]  # a list or a tensor of indices, in any order
+
+len(dataset)                 # number of structures
+dataset.property_names()     # its named properties
+```
+
+A dataset returns batches of [`Structures`](structures.md), in the order of the indices asked.
+
+### Configuring it yourself
+
+A dataset you load is given to `select` as it is, and to `auto_loader` named in a `Source`:
+
+```{.python notest}
+from torchms.data import HDF5Dataset, LoaderSet, Source, auto_loader, load_dataset
+
+dataset = load_dataset("oqmd", token="<token>")     # options of hf_hub_download
+selections = pipeline.select(dataset)
+loader = auto_loader(
+    Source(dataset, pipeline, name="oqmd"), LoaderSet(128, parts=["oqmd/train"])
+)
+
+dataset = HDF5Dataset("my_structures.hdf5")                     # a local file
+dataset = HDF5Dataset.from_hub("user/repository", "file.hdf5")  # any other repository
+```
+
+The files a dataset was published in before stay in its repository, read by
+`HDF5Dataset.from_hub("materials-toolkits/mp-20", "train.hdf5")`: they hold the same
+structures as the pipelines of [Published files](#published-files). To make such a file from
+your own structures, see [Preprocessing your own data](preprocessing.md).
+
+A dataset is filtered without a pipeline by `dataset.filter(condition)`, which takes the same
+conditions as `Keep`, and cut by `dataset.subset(indices)`:
+
+```{.python notest}
+organic = dataset.filter(Filter(elements=(1, 6, 7, 8)))
+first = dataset.subset(range(1000))
+```
+
+The filter runs at each call, where `Keep` is computed once and kept with the selections. It
+keeps the same structures wherever the dataset is, and leaves it there: a dataset read from its
+file stays one (nothing is copied), a dataset in memory stays in memory, on its CPU or its GPU.
 
 ### Without `auto_loader`
 
@@ -477,7 +619,8 @@ each:
 ```{.python notest}
 from torchms.data import InMemoryDataset, load_dataset, mix
 
-crystals = InMemoryDataset.from_hdf5(mp20.subset("train"))
+split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
+crystals = InMemoryDataset.from_hdf5(split.select("mp-20").subset("train"))
 molecules = InMemoryDataset.from_hdf5(load_dataset("qm9"))
 
 together = InMemoryDataset.concat([crystals, molecules])

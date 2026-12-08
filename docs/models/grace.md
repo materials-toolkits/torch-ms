@@ -23,12 +23,14 @@ the invariants of both layers give the energy of each atom through a small netwo
 | Largest difference with the original | 2.2e-10 eV/atom, in double precision |
 
 ```{.python notest}
-from torchms.data import load_dataset
+from torchms.data import LoaderSet, auto_loader
 from torchms.models import GRACE
 
-dataset = load_dataset("mp-20", transform=GRACE.transform())
 model = GRACE.from_pretrained(device="cuda")
-energy = model(dataset[:32].to("cuda"))        # (32,), eV
+loader = auto_loader("mp-20", LoaderSet(128, transform=GRACE.transform()), device="cuda")
+
+for structures in loader:                  # on the GPU, with the graph built there
+    energy = model(structures)             # (128,), eV
 ```
 
 **License.** tensorpotential and the weights of GRACE are under the Academic Software

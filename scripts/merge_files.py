@@ -1,7 +1,7 @@
 """Build all.hdf5, the one file of each dataset published in several files.
 
-What the other files held becomes a property of the structures, which a node
-of torchms.data.selection gives back (DatasetAlias.node):
+What the other files held becomes a property of the structures, which a
+pipeline of torchms.data.selection gives back (DatasetAlias.given_by):
 
 * Merge, for StandardSplit and CoreMofVariant: the files (train, val and test
   of mp-20, asr and fsr of core-mof) are written one after the other in
@@ -34,11 +34,11 @@ import torch
 from torchms.data.batching import Structures
 from torchms.data.datasets import DATASETS, DatasetAlias
 from torchms.data.hdf5 import PROPERTIES_GROUP, HDF5Dataset
-from torchms.data.selection import CoreMofVariant
+from torchms.data.filters import CoreMofVariant
 
 # structures read at once: alex-mp-20 has 675,204
 CHUNK = 50_000
-# the property written by Merge, by the node which reads it
+# the property written by Merge, by what reads it (alias.given_by)
 PROPERTY = {"StandardSplit": "split", "CoreMofVariant": "variant"}
 # the property written by Mark
 UNIQUE = "unique"
@@ -68,7 +68,7 @@ class Merge:
     @property
     def property(self) -> str:
         """The property of the position of the file of each structure."""
-        return PROPERTY[self.alias.node]
+        return PROPERTY[self.alias.given_by]
 
     def parts(self) -> list[HDF5Dataset]:
         """The files of the dataset, downloaded, in the order of their value."""
@@ -440,12 +440,12 @@ def main() -> None:
         alias = DATASETS[name]
         destination = Path(args.destination) / name / alias.FILE
 
-        if alias.node == "Unique":
+        if alias.given_by == "Unique":
             mark = Mark(name, destination)
             count = mark.verify(mark.write())
             what = f"{count} of them unique"
         else:
-            if alias.node == "CoreMofVariant":
+            if alias.given_by == "CoreMofVariant":
                 # the values of the property are the positions in VARIANTS
                 Merge.check(
                     alias.files == CoreMofVariant.VARIANTS[: len(alias.files)],

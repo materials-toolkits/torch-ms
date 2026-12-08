@@ -17,15 +17,18 @@ than their primitive one, of 27 atoms (four) and 60 atoms (one): the dataset has
 atoms per structure, but for them.
 
 ```{.python notest}
-from torchms.data import load_dataset
+from torchms.data import LoaderSet, Source, auto_loader
 from torchms.data.selection import Leaf, StandardSplit
 
-dataset = load_dataset("alex-mp-20")         # every structure, in one file
-
-# the published split
+# the published split, selected from the name: every structure is in one file
 split = StandardSplit(children=(Leaf("train"), Leaf("val")))
-selections = split.select(dataset)
-train = selections.subset("train")
+train, val = auto_loader(
+    Source("alex-mp-20", split),
+    [
+        LoaderSet(128, parts=["alex-mp-20/train"], shuffle=True),
+        LoaderSet(512, parts=["alex-mp-20/val"]),
+    ],
+)
 ```
 
 The dataset is one file: each structure has the property `split`, the part its source put it
@@ -73,7 +76,7 @@ large cells among them. The structures are the ones of the CIF, which MatterGen 
 | none | 607,683 / 67,521 |
 | `Filter(max_energy_above_hull=0.0)`, on the hull | 48,917 / 5,415 |
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

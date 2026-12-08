@@ -20,12 +20,14 @@ included.
 | Largest difference with the original | 4.1e-6 eV/atom |
 
 ```{.python notest}
-from torchms.data import load_dataset
+from torchms.data import LoaderSet, auto_loader
 from torchms.models import CHGNet
 
-dataset = load_dataset("mp-20", transform=CHGNet.transform())
 model = CHGNet.from_pretrained(device="cuda")
-energy = model(dataset[:32].to("cuda"))        # (32,), eV
+loader = auto_loader("mp-20", LoaderSet(128, transform=CHGNet.transform()), device="cuda")
+
+for structures in loader:                  # on the GPU, with the graph built there
+    energy = model(structures)             # (128,), eV
 ```
 
 ## Comparison with the original

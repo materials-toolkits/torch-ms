@@ -19,13 +19,14 @@ To know how far a structure is from the convex hull, use the
 ## A supervised model
 
 ```{.python notest}
-from torchms.data import load_dataset
+from torchms.data import LoaderSet, auto_loader
 from torchms.models import M3GNet
 
-dataset = load_dataset("mp-20", transform=M3GNet.transform())
 model = M3GNet.from_pretrained(device="cuda")
+loader = auto_loader("mp-20", LoaderSet(128, transform=M3GNet.transform()), device="cuda")
 
-energy = model(dataset[:32].to("cuda"))     # (32,), total energy in eV
+for structures in loader:                  # on the GPU, with the graph built there
+    energy = model(structures)             # (128,), total energy in eV
 ```
 
 `from_pretrained` downloads the weights on the first call, to `~/.cache/torchms`
@@ -86,8 +87,9 @@ once per structure, or on the GPU for a whole batch, as you choose.
 ```{.python notest}
 transform = M3GNet.transform()
 
-dataset = load_dataset("mp-20", transform=transform)   # when a structure is loaded
-structures = transform(structures)                             # or on a batch
+loader = auto_loader("mp-20", LoaderSet(128, transform=transform))  # on the GPU, by large batches
+dataset = load_dataset("mp-20", transform=transform)   # or when a structure is loaded
+structures = transform(structures)                     # or on a batch
 ```
 
 A model refuses structures without what it reads, and names the transform to apply. The

@@ -1,7 +1,8 @@
-"""Loader configured for the hardware at hand.
+"""Loader configured for the hardware at hand: the machinery of auto_loader.
 
 The fastest way to give batches of structures with their graphs depends on the
-machine. auto_loader detects the CPU cores, the RAM and the GPU, then chooses:
+machine. auto_loader (torchms.data.sources) detects the CPU cores, the RAM and
+the GPU, then chooses:
 
 * where the dataset lives: in the memory of the GPU, in RAM, or in its file
   read by workers;
@@ -454,36 +455,38 @@ def probe_batch_size(
 
 
 # a published dataset by its name, a file or a dataset
-Source = str | os.PathLike | HDF5Dataset | InMemoryDataset
+DatasetLike = str | os.PathLike | HDF5Dataset | InMemoryDataset
 
 
-# condition on the structures of a dataset which are kept
-Condition = Callable[[Structures], torch.Tensor]
-
-
-def resolve_source(
-    source: Source,
-    filter: Condition | None = None,  # pylint: disable=redefined-builtin
-    **hub: Any,
-) -> HDF5Dataset | InMemoryDataset:
+def resolve_source(source: DatasetLike, **hub: Any) -> HDF5Dataset | InMemoryDataset:
     """Dataset of a source: a published dataset, a file or a dataset.
 
     Args:
         source: Name of a published dataset ("mp-20"), path of an HDF5 file,
             or a dataset without transform.
-        filter: Condition on the structures kept, a Filter for instance.
         **hub: Forwarded to huggingface_hub.hf_hub_download for a published
             dataset (revision, token, cache_dir, ...).
 
     Returns:
-        The dataset of the source, a subset of it with a filter. A published
-        dataset is downloaded on the first call.
+        The dataset of the source. A published dataset is downloaded on the
+        first call.
 
     Raises:
         KeyError: If the source is neither a file nor a published dataset.
         ValueError: If the dataset has a transform.
+        TypeError: If arguments of Hugging Face are given with a file or a
+            dataset, which they would not change.
     """
     dataset: HDF5Dataset | InMemoryDataset
+
+    is_name = not isinstance(source, (HDF5Dataset, InMemoryDataset)) and not (
+        os.path.isfile(source)
+    )
+    if len(hub) > 0 and not is_name:
+        raise TypeError(
+            f"unexpected arguments {sorted(hub)}: the other arguments are given to "
+            "Hugging Face, for a published dataset given by its name"
+        )
 
     if isinstance(source, (HDF5Dataset, InMemoryDataset)):
         if source.transform is not None:
@@ -497,9 +500,6 @@ def resolve_source(
         dataset = HDF5Dataset(source)
     else:
         dataset = load_dataset(os.fspath(source), **hub)
-
-    if filter is not None:
-        dataset = dataset.filter(filter)
 
     return dataset
 
@@ -522,16 +522,14 @@ def dataset_size(dataset: HDF5Dataset | InMemoryDataset) -> int:
 
 
 def resolve_sources(
-    sources: Sequence[Source],
+    sources: Sequence[DatasetLike],
     batch_size: int,
     hardware: Hardware,
     storage: Storage | None = None,
-    filter: (  # pylint: disable=redefined-builtin
-        Condition | Sequence[Condition | None] | None
-    ) = None,
+    *,
     counts: Sequence[int] | None = None,
     epoch: Epoch = "shortest",
-    **hub: Any,
+    names: Sequence[str] | None = None,
 ) -> InMemoryDataset:
     """One dataset in memory from several sources, see resolve_source.
 
@@ -541,36 +539,28 @@ def resolve_sources(
         hardware: What the loader can use: the dataset is put on the GPU if
             it fits there, in RAM otherwise.
         storage: Where the dataset lives, if it is already decided.
-        filter: Condition on the structures kept, for every source, or one
-            per source (None for a source which is not filtered).
         counts: Number of structures of each source in a batch, see mix.
             Without it, the structures of the sources are one dataset, each
             one given once per epoch.
         epoch: When an epoch of sources mixed with counts ends, see mix.
-        **hub: Forwarded to huggingface_hub.hf_hub_download.
+        names: The name of each source, see LoaderSet. By default a
+            published dataset or a file as it is given, a dataset read from a
+            file the path of its file, the names of a dataset in memory.
 
     Returns:
         The dataset of the sources. Structures.source of a structure is the
-        position of its source, and the dataset's sources their names: a
-        published dataset or a file as it is given, a dataset read from a
-        file the path of its file, the names of a dataset in memory.
+        position of its source, and the dataset's sources their names.
 
     Raises:
         ValueError: If there is no source, if the datasets do not fit
-            together in memory, if there is not one filter or one count per
+            together in memory, if there is not one count or one name per
             source, or if the counts do not sum to batch_size.
     """
     if len(sources) == 0:
         raise ValueError("there must be at least one source")
 
-    filters: Sequence[Condition | None]
-    if filter is None or callable(filter):
-        filters = [filter] * len(sources)
-    else:
-        filters = filter
-
-    if len(filters) != len(sources):
-        raise ValueError("there must be one filter per source, or one for all")
+    if names is not None and len(names) != len(sources):
+        raise ValueError("there must be one name per source")
 
     if counts is not None:
         if len(counts) != len(sources):
@@ -581,10 +571,7 @@ def resolve_sources(
                 f"the counts {list(counts)} must sum to the batch size, {batch_size}"
             )
 
-    datasets = [
-        resolve_source(source, filter=condition, **hub)
-        for source, condition in zip(sources, filters)
-    ]
+    datasets = [resolve_source(source) for source in sources]
 
     if storage is None:
         n_structures = sum(len(dataset) for dataset in datasets)
@@ -598,19 +585,17 @@ def resolve_sources(
         )
 
     device = hardware.device if storage == "gpu" else torch.device("cpu")
-    in_memory = [
-        (
-            # a source named as it is given: "mp-20", a path
-            InMemoryDataset.from_hdf5(
-                dataset,
-                device,
-                name=None if isinstance(source, HDF5Dataset) else os.fspath(source),
-            )
-            if isinstance(dataset, HDF5Dataset)
-            else dataset.to(device)
-        )
-        for source, dataset in zip(sources, datasets)
-    ]
+    in_memory = []
+    for index, (source, dataset) in enumerate(zip(sources, datasets)):
+        name = None if names is None else names[index]
+        if isinstance(dataset, HDF5Dataset):
+            if name is None and not isinstance(source, HDF5Dataset):
+                # a source named as it is given: "mp-20", a path
+                name = os.fspath(source)
+            in_memory.append(InMemoryDataset.from_hdf5(dataset, device, name=name))
+        else:
+            moved = dataset.to(device)
+            in_memory.append(moved if name is None else moved.named(name))
 
     if counts is not None:
         return mix(in_memory, counts, epoch)
@@ -841,135 +826,3 @@ def detect_config(
     ]
 
     return replace(config, loader_batch_size=chosen, reasons=reasons + lines)
-
-
-def auto_loader(  # pylint: disable=too-many-arguments
-    source: Source | list[Source] | tuple[Source, ...],
-    *,
-    batch_size: int,
-    transform: Transform | None = None,
-    augment: Transform | None = None,
-    shuffle: bool = False,
-    drop_last: bool = False,
-    device: torch.device | str | None = None,
-    probe: bool = True,
-    config: LoaderConfig | None = None,
-    generator: torch.Generator | None = None,
-    filter: (  # pylint: disable=redefined-builtin
-        Condition | Sequence[Condition | None] | None
-    ) = None,
-    counts: Sequence[int] | None = None,
-    epoch: Epoch = "shortest",
-    **hub: Any,
-) -> AutoLoader:
-    """Loader of a dataset configured for the hardware at hand.
-
-    Detects the CPU cores, the RAM and the GPU, chooses where the dataset
-    lives, the size of the batches the graphs are built on and the number of
-    workers, and gives the batches on the device with their graphs.
-
-    Args:
-        source: Name of a published dataset ("mp-20"), path of an HDF5
-            file, or a dataset without transform: a part given by a pipeline,
-            selections.subset("train") (see torchms.data.selection). Or a list
-            of them, ["mp-20", "qm9"] for instance: the datasets are loaded
-            together in memory, and shuffled batches mix their structures,
-            crystals and molecules.
-        batch_size: Number of structures of the batches given.
-        transform: Transform building the graphs (torchms.graph.transforms),
-            run where it is fastest: on the GPU if there is one, on large
-            batches which are then split.
-        augment: Augmentations (torchms.data.augmentation), run before the
-            transform.
-        shuffle: If True, the structures are drawn in a random order at each
-            epoch.
-        drop_last: If True, a last batch smaller than batch_size is not given.
-        device: Device of the batches. By default the GPU if there is one.
-        probe: If True and there is a GPU, the size of the large batches is
-            measured on a sample, in about a second. If False it comes from
-            the size of the memory of the GPU.
-        config: Configuration to use, instead of detecting one. For instance
-            the one of another loader, modified with dataclasses.replace.
-        generator: Random number generator of the order of the structures.
-        filter: Condition on the structures kept, a Filter for instance:
-            Filter(max_atoms=64). For a list of sources, one filter for all
-            of them or a list with one per source, None for a source which is
-            not filtered.
-        counts: For a list of sources, number of structures of each one in
-            every batch: [64, 64] for two sources and batches of 128. They
-            must sum to batch_size. A small dataset is then not drowned by a
-            large one. In a batch, the structures are grouped by source.
-            With or without counts, Structures.source of a batch says the
-            source of each structure, its position in the list, and
-            loader.dataset.sources their names.
-        epoch: When an epoch ends with counts. "shortest": when a source
-            cannot fill its share of a batch, no structure is given twice.
-            "longest": when every structure has been given, the smaller
-            sources are gone through several times.
-        **hub: Forwarded to huggingface_hub.hf_hub_download for a published
-            dataset (revision, token, cache_dir, ...).
-
-    Returns:
-        A loader to iterate once per epoch. Its config says what was chosen
-        and why.
-
-    Raises:
-        KeyError: If the source is neither a file nor a published dataset.
-        ValueError: If the dataset has a transform, if the datasets of a
-            list do not fit together in memory, or if counts are given
-            without a list of sources or do not sum to batch_size.
-
-    Examples:
-        >>> import tempfile
-        >>> from torchms.graph.transforms import AddRadiusGraph
-        >>> batch = Structures.collate([Structures.diamond(), Structures.zincblende()])
-        >>> with tempfile.TemporaryDirectory() as directory:
-        ...     file = os.path.join(directory, "structures.hdf5")
-        ...     HDF5Dataset.from_structures(file, [batch] * 5)
-        ...     loader = auto_loader(
-        ...         file, batch_size=4, transform=AddRadiusGraph(3.0), device="cpu"
-        ...     )
-        ...     len(loader), [len(s.graph.num_edges) for s in loader]
-        (3, [4, 4, 2])
-    """
-    if batch_size < 1:
-        raise ValueError("batch_size must be positive")
-
-    hardware = detect_hardware(device if config is None else config.device)
-
-    dataset: HDF5Dataset | InMemoryDataset
-    if isinstance(source, (list, tuple)):
-        dataset = resolve_sources(
-            source,
-            batch_size,
-            hardware,
-            None if config is None else config.storage,
-            filter=filter,
-            counts=counts,
-            epoch=epoch,
-            **hub,
-        )
-    else:
-        if counts is not None:
-            raise ValueError("counts are given with a list of sources")
-
-        if filter is not None and not callable(filter):
-            raise ValueError("one source takes one filter")
-
-        dataset = resolve_source(source, filter=filter, **hub)
-
-    if config is None:
-        config = detect_config(
-            dataset, batch_size, hardware, transform if probe else None
-        )
-
-    return AutoLoader(
-        dataset,
-        config,
-        hardware,
-        transform=transform,
-        augment=augment,
-        shuffle=shuffle,
-        drop_last=drop_last,
-        generator=generator,
-    )

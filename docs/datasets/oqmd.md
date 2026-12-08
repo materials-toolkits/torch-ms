@@ -12,13 +12,12 @@ One structure per entry of the Open Quantum Materials Database, version 1.8 (Feb
 Structures have 1 to 312 atoms (median 6).
 
 ```{.python notest}
-from torchms.data import load_dataset
-from torchms.data.selection import Leaf, Unique
+from torchms.data import Unique
+from torchms.data.selection import Keep, Leaf
 
-dataset = load_dataset("oqmd")             # one structure per entry: 1,407,269
-
-# without the duplicates marked by OQMD: 1,259,553
-unique = Unique(children=(Leaf("unique"),)).select(dataset).subset("unique")
+# one structure per entry, 1,407,269; without the duplicates marked by OQMD: 1,259,553
+pipeline = Keep(Unique(), children=(Leaf("unique"),))
+unique = pipeline.select("oqmd").subset("unique")
 ```
 
 The dataset is one file: each structure has the property `unique`, 1 for the structure kept
@@ -72,12 +71,12 @@ lowest energy per atom of each group (the original entry when energies are exact
 5 eV/atom, then the duplicates marked by OQMD with `Unique`.
 
 ```{.python notest}
-from torchms.data import Filter, load_dataset
-from torchms.data.selection import Leaf, Unique
+from torchms.data import Filter, Unique
+from torchms.data.selection import Keep, Leaf
 
 clean = Filter(maximum={"total_energy": 0.0, "energy_above_hull": 5.0})
-dataset = load_dataset("oqmd", filter=clean)
-dataset = Unique(children=(Leaf("unique"),)).select(dataset).subset("unique")
+pipeline = Keep(clean, children=(Keep(Unique(), children=(Leaf("unique"),)),))
+unique = pipeline.select("oqmd").subset("unique")
 ```
 
 | Filter | Keeps, of every structure / with `Unique` |
@@ -95,7 +94,7 @@ dataset = Unique(children=(Leaf("unique"),)).select(dataset).subset("unique")
 - `total_energy` is the energy of the cell: `maximum={"total_energy": 0.0}` drops the
   structures with a positive energy per atom whatever their size.
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

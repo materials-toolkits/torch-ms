@@ -227,14 +227,15 @@ hundreds of atoms, and a machine where the file or the CPU alone is the right ch
 
 ### Several datasets
 
-A list of sources is loaded as one dataset in memory, on the GPU if it fits there by the rule
+The parts of a set, from several sources, are loaded as one dataset in memory, on the GPU if it fits there by the rule
 above, in RAM otherwise: a shuffled batch then mixes the structures of all of them, crystals
 and molecules. A file cannot be shuffled with another one at this speed, so datasets which do
 not fit together in memory are refused with an error. The rest is the table above.
 
-With `counts`, every batch holds a fixed number of structures of each source. This is done by
-the order of an epoch and by nothing else: the structures go by groups of `batch_size`,
-`counts[i]` of them from the source `i`. The graphs are still built on large batches, which
+With the `ratio` of a set (see [Several datasets and sets](../guide/datasets.md#several-datasets-and-sets)),
+every batch holds a fixed number of structures of each part. This is done by the order of an
+epoch and by nothing else: the structures go by groups of `batch_size`, `counts[i]` of them
+from the part `i` (see `mix`). The graphs are still built on large batches, which
 are multiples of `batch_size`, and `Structures.split` cuts them in consecutive structures: the
 batches given have the shares asked, at the speed of a plain loader. A sampler which drew each
 batch apart would have built the graphs batch by batch.
@@ -268,7 +269,7 @@ structures kept are copied once.
 `loader.config` says what was chosen, with the reason of each choice and what was measured:
 
 ```{.python notest}
-loader = auto_loader("mp-20", batch_size=128, transform=graphs, shuffle=True)
+loader = auto_loader("mp-20", LoaderSet(128, transform=graphs, shuffle=True))
 print(loader.config)
 ```
 
@@ -308,7 +309,7 @@ config = replace(loader.config, storage="ram")
 # or: smaller batches for the graphs, to use less memory of the GPU
 config = replace(loader.config, loader_batch_size=256)
 
-loader = auto_loader("mp-20", batch_size=128, transform=graphs, config=config)
+loader = auto_loader("mp-20", LoaderSet(128, transform=graphs, config=config))
 ```
 
 A config can also be written whole, to use the same one on every machine:

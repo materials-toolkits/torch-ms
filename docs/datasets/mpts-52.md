@@ -14,15 +14,19 @@ crystals and tested on newer ones.
 | total | 40,476 | |
 
 ```{.python notest}
-from torchms.data import load_dataset
+from torchms.data import LoaderSet, Source, auto_loader
 from torchms.data.selection import Leaf, StandardSplit
 
-dataset = load_dataset("mpts-52")         # every structure, in one file
-
-# the published split
+# the published split, selected from the name: every structure is in one file
 split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
-selections = split.select(dataset)
-train = selections.subset("train")
+train, val, test = auto_loader(
+    Source("mpts-52", split),
+    [
+        LoaderSet(128, parts=["mpts-52/train"], shuffle=True),
+        LoaderSet(512, parts=["mpts-52/val"]),
+        LoaderSet(512, parts=["mpts-52/test"]),
+    ],
+)
 ```
 
 The dataset is one file: each structure has the property `split`, the part its source put it
@@ -58,7 +62,7 @@ of the benchmark.
 | `Filter(max_atoms=20)`, the size of MP-20 | 17,594 / 2,282 / 3,518 |
 | `Filter(exclude_elements=(2, 10, 18, 36, 54, 86))`, without noble gases | 27,342 / 4,984 / 8,074 |
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

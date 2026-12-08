@@ -20,24 +20,27 @@ import yaml
 
 from torchms.config import InvalidConfig
 from torchms.data import (
+    CoreMofVariant,
+    Filter,
     HDF5Dataset,
     InMemoryDataset,
     LoaderConfig,
+    LoaderSet,
+    Source,
     Structures,
+    Unique,
     auto_loader,
 )
 from torchms.data.selection import (
     Branch,
     ByProperty,
-    CoreMofVariant,
-    Filter,
+    Keep,
     Leaf,
     Node,
     Selection,
     Selections,
     Split,
     StandardSplit,
-    Unique,
 )
 
 N = 30
@@ -48,12 +51,12 @@ def numbers(structures: Structures) -> torch.Tensor:
 
 
 @dataclass(frozen=True)
-class Multiple(Filter):
-    """Keep the structures whose number is a multiple of k: reads them."""
+class Multiple:
+    """The structures whose number is a multiple of k: a condition of Keep."""
 
     k: int
 
-    def mask(self, structures: Structures) -> torch.Tensor:
+    def __call__(self, structures: Structures) -> torch.Tensor:
         return numbers(structures) % self.k == 0
 
 
@@ -78,13 +81,20 @@ class Parity(Node):
 
 
 @dataclass(frozen=True)
-class AtLeast(Filter):
-    """Keep the numbers at least a minimum: a setting of type float."""
+class AtLeast:
+    """The numbers at least a minimum: a condition with a setting of type float."""
 
     minimum: float
 
-    def mask(self, structures: Structures) -> torch.Tensor:
+    def __call__(self, structures: Structures) -> torch.Tensor:
         return numbers(structures) >= self.minimum
+
+
+def keep(condition: type, settings: dict) -> dict:
+    """A Keep of a condition and its settings, as YAML reads it, with one leaf."""
+    path = f"{condition.__module__}.{condition.__qualname__}"
+
+    return {Keep.import_path(): {"condition": {path: settings}, "children": ["a"]}}
 
 
 @dataclass(frozen=True)
@@ -134,15 +144,18 @@ def run(dataset, pipeline, storage, cache=False):
 
 def pipeline():
     """Multiples of 2 named, then cut at 15, multiples of 3 of the ones above."""
-    return Multiple(
-        2,
+    return Keep(
+        Multiple(2),
         children=(
             Branch(
                 children=(
                     Leaf("even"),
                     Below(
                         15,
-                        children=(Leaf("low"), Multiple(3, children=(Leaf("six"),))),
+                        children=(
+                            Leaf("low"),
+                            Keep(Multiple(3), children=(Leaf("six"),)),
+                        ),
                     ),
                 )
             ),
@@ -177,11 +190,11 @@ class TestPipeline:
 
         @dataclass(frozen=True)
         class Recorded(Multiple):
-            def assign(self, structures):
+            def __call__(self, structures):
                 calls.append(numbers(structures).tolist())
-                return super().assign(structures)
+                return super().__call__(structures)
 
-        root = Multiple(3, children=(Recorded(1, children=(Leaf("a"),)),))
+        root = Keep(Multiple(3), children=(Keep(Recorded(1), children=(Leaf("a"),)),))
         run(dataset, root, storage)
 
         # the 10 multiples of 3, in their order, by batches of 7
@@ -199,25 +212,31 @@ class TestPipeline:
         assert run(dataset, Leaf("all"), storage)["all"].tolist() == list(range(N))
 
     def test_an_empty_selection_goes_down_the_pipeline(self, dataset, storage):
-        root = Multiple(1000, children=(Multiple(2, children=(Leaf("zero"),)),))
+        root = Keep(
+            Multiple(1000), children=(Keep(Multiple(2), children=(Leaf("zero"),)),)
+        )
         assert run(dataset, root, storage)["zero"].tolist() == [0]
 
-        root = Multiple(N + 1, children=(Below(15, children=(Leaf("a"), Leaf("b"))),))
+        root = Keep(
+            Multiple(N + 1), children=(Below(15, children=(Leaf("a"), Leaf("b"))),)
+        )
         selections = run(dataset, root, storage)
         assert selections["a"].tolist() == [0] and selections["b"].tolist() == []
 
         # an empty selection given to a node which reads the structures
-        below = Below(15, children=(Leaf("a"), Multiple(2, children=(Leaf("none"),))))
-        root = Multiple(N + 1, children=(below,))
+        below = Below(
+            15, children=(Leaf("a"), Keep(Multiple(2), children=(Leaf("none"),)))
+        )
+        root = Keep(Multiple(N + 1), children=(below,))
         assert run(dataset, root, storage)["none"].tolist() == []
 
     def test_steps_of_a_selection(self, dataset, storage):
         steps = run(dataset, pipeline(), storage).selections["six"].steps
 
         assert steps == (
-            "Multiple(k=2)[0]",
+            "Keep(Multiple(k=2))[0]",
             "Below(limit=15)[1]",
-            "Multiple(k=3)[0]",
+            "Keep(Multiple(k=3))[0]",
         )
 
     def test_routes_are_the_steps_of_the_selections(self, dataset, storage):
@@ -266,7 +285,7 @@ def computed_again(*args):
 
 def five():
     """Another pipeline, which names the same selection as pipeline()."""
-    return Multiple(5, children=(Leaf("six"),))
+    return Keep(Multiple(5), children=(Leaf("six"),))
 
 
 @pytest.fixture
@@ -288,7 +307,7 @@ class TestCache:
         file = tmp_path / "selections.json"
         run(dataset, pipeline(), storage, file)
 
-        monkeypatch.setattr(Multiple, "assign", computed_again)
+        monkeypatch.setattr(Keep, "assign", computed_again)
         monkeypatch.setattr(Below, "assign", computed_again)
         # the dataset is not even loaded
         monkeypatch.setattr("torchms.data.selection.node.place", computed_again)
@@ -311,7 +330,7 @@ class TestCache:
         assert len(files(tmp_path)) == 2
 
         # switching back: each pipeline reads its own file
-        monkeypatch.setattr(Multiple, "assign", computed_again)
+        monkeypatch.setattr(Keep, "assign", computed_again)
         monkeypatch.setattr("torchms.data.selection.node.place", computed_again)
 
         assert pipeline().select(mp20, config=config("file"))["six"].tolist() == [
@@ -331,7 +350,7 @@ class TestCache:
         pipeline().select(mp20, config=config("file"))
         before = {name: (tmp_path / name).read_text() for name in files(tmp_path)}
 
-        edited = dataclasses.replace(pipeline(), k=4)
+        edited = dataclasses.replace(pipeline(), condition=Multiple(4))
         assert edited.select(mp20, config=config("file"))["even"].tolist() == list(
             range(0, N, 4)
         )
@@ -346,12 +365,12 @@ class TestCache:
 
         assert len(digest) == 12 and int(digest, 16) >= 0
         assert pipeline().digest() == digest
-        assert dataclasses.replace(pipeline(), k=3).digest() != digest
-        assert Multiple(2, children=(Leaf("x"),)).digest() != (
-            Multiple(2, children=(Leaf("y"),)).digest()
+        assert dataclasses.replace(pipeline(), condition=Multiple(3)).digest() != digest
+        assert Keep(Multiple(2), children=(Leaf("x"),)).digest() != (
+            Keep(Multiple(2), children=(Leaf("y"),)).digest()
         )
-        assert Multiple(2, children=(Leaf("x"),)).digest() != (
-            Multiple(2, children=(Leaf("x"), Leaf("y"))).digest()
+        assert Keep(Multiple(2), children=(Leaf("x"),)).digest() != (
+            Keep(AtLeast(2.0), children=(Leaf("x"),)).digest()
         )
 
     def test_the_file_of_another_pipeline(self, dataset, storage, tmp_path):
@@ -381,7 +400,7 @@ class TestCache:
             pass
 
         file = tmp_path / "selections.json"
-        made = run(dataset, Local(3, children=(Leaf("a"),)), storage, file)
+        made = run(dataset, Keep(Local(3), children=(Leaf("a"),)), storage, file)
 
         assert Selections.load(file).pipeline is None
         assert Selections.load(file)["a"].tolist() == made["a"].tolist()
@@ -402,7 +421,7 @@ class TestCache:
             ),
         )
         monkeypatch.setattr(
-            Multiple, "mask", lambda self, structures: numbers(structures) % 4 == 0
+            Multiple, "__call__", lambda self, structures: numbers(structures) % 4 == 0
         )
 
         # same routes, other code: computed again and written over
@@ -503,7 +522,7 @@ class TestDefaultFile:
         assert name.startswith("mp-20.rows-") and pipeline().digest() in name
 
         # the same rows: taken from the file
-        monkeypatch.setattr(Multiple, "assign", computed_again)
+        monkeypatch.setattr(Keep, "assign", computed_again)
         monkeypatch.setattr(Below, "assign", computed_again)
         again = pipeline().select(
             mp20.subset([1, 4, 7, 10, 13, 16, 19, 22, 25]), config=config("file")
@@ -580,6 +599,146 @@ class TestDefaultFile:
         (local,) = (cache / "selections" / "local").iterdir()
         assert files(local) == [f"mp-20.selections.{pipeline().digest()}.json"]
 
+    def test_a_path_goes_next_to_its_file(self, tmp_path, mp20):
+        made = pipeline().select(tmp_path / "mp-20.hdf5", config=config("file"))
+
+        assert files(tmp_path) == [f"mp-20.selections.{pipeline().digest()}.json"]
+        assert made["six"].tolist() == [18, 24]
+        assert made.subset("six").indices.tolist() == [18, 24]
+
+        # a string too
+        again = pipeline().select(str(tmp_path / "mp-20.hdf5"), config=config("file"))
+        assert again["six"].tolist() == [18, 24]
+
+    def test_a_name_is_downloaded_then_kept_in_the_cache(
+        self, tmp_path, cache, structures, monkeypatch
+    ):
+        snapshot = tmp_path / "hub" / "datasets--org--mp-20" / "snapshots" / "abc123"
+        snapshot.mkdir(parents=True)
+        HDF5Dataset.from_structures(snapshot / "all.hdf5", structures)
+        calls = []
+
+        def hf_hub_download(repo_id, filename, repo_type=None, **kwargs):
+            calls.append((repo_id, filename, repo_type, kwargs))
+            return str(snapshot / "all.hdf5")
+
+        fake_hub = types.ModuleType("huggingface_hub")
+        fake_hub.hf_hub_download = hf_hub_download
+        monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hub)
+
+        made = pipeline().select("mp-20", config=config("file"))
+
+        assert calls == [("materials-toolkits/mp-20", "all.hdf5", "dataset", {})]
+        assert made["six"].tolist() == [18, 24]
+        assert files(cache / "selections" / "org--mp-20" / "abc123") == [
+            f"all.selections.{pipeline().digest()}.json"
+        ]
+        assert numbers(made.subset("six")[:2]).tolist() == [18, 24]
+
+    def test_an_unknown_name(self):
+        with pytest.raises(KeyError, match="unknown dataset"):
+            pipeline().select("nothing", config=config("file"))
+
+
+class TestKeep:
+    """Keep and its conditions: the one node which drops structures."""
+
+    def test_the_repr_has_the_settings_which_changed(self):
+        node = Keep(Filter(max_atoms=64, maximum={"total_energy": 0.0}))
+
+        assert repr(node) == "Keep(Filter(max_atoms=64, maximum={'total_energy': 0.0}))"
+        assert repr(Keep(Unique())) == "Keep(Unique())"
+        assert (
+            repr(Keep(CoreMofVariant("fsr"))) == "Keep(CoreMofVariant(variant='fsr'))"
+        )
+
+    def test_the_same_structures_as_filter(self, dataset, storage):
+        condition = Filter(maximum={"number": 20}, periodic=True)
+        selections = run(dataset, Keep(condition, children=(Leaf("a"),)), storage)
+
+        filtered = dataset.filter(condition)
+        kept = numbers(filtered[torch.arange(len(filtered))])
+        assert selections["a"].tolist() == kept.tolist()
+        assert selections["a"].tolist() == list(range(0, 21, 2))
+
+    def test_equal_conditions_have_one_digest(self):
+        def node(condition):
+            return Keep(condition, children=(Leaf("a"),))
+
+        assert (
+            node(Filter(max_atoms=64)).digest() == node(Filter(max_atoms=64)).digest()
+        )
+        assert (
+            node(Filter(max_atoms=64)).digest() != node(Filter(max_atoms=65)).digest()
+        )
+        assert node(Unique()).digest() != node(CoreMofVariant("asr")).digest()
+
+    @pytest.mark.parametrize(
+        "condition",
+        [
+            lambda structures: numbers(structures) > 3,
+            len,
+            Filter,
+            Selections(N, {}),
+        ],
+    )
+    def test_what_is_not_a_condition(self, condition):
+        with pytest.raises(TypeError, match="frozen dataclass"):
+            Keep(condition, children=(Leaf("a"),))
+
+    def test_a_dataclass_which_is_not_frozen(self):
+        @dataclass
+        class Mutable:
+            def __call__(self, structures):
+                return numbers(structures) > 3
+
+        with pytest.raises(TypeError, match="frozen dataclass"):
+            Keep(Mutable())
+
+    def test_one_child(self):
+        with pytest.raises(ValueError, match="one child, not 2"):
+            Keep(Unique(), children=(Leaf("a"), Leaf("b")))
+
+    def test_the_code_of_the_condition_is_tracked(self):
+        assert Keep(Multiple(2), children=(Leaf("a"),)).modules() == {
+            "torchms.data.selection.node",
+            __name__,
+        }
+        assert "torchms.data.filters" in Keep(Unique(), children=(Leaf("a"),)).code()
+
+    def test_yaml_with_tuples_and_dictionaries(self, tmp_path):
+        root = Keep(
+            Filter(
+                elements=(1, 6, 8),
+                exclude_elements=(16,),
+                maximum={"total_energy": 0.0},
+                known=("band_gap",),
+            ),
+            children=(Keep(CoreMofVariant("ncr"), children=(Leaf("a"),)),),
+        )
+        root.save(tmp_path / "pipeline.yaml")
+
+        written = yaml.safe_load((tmp_path / "pipeline.yaml").read_text())
+        condition = written["torchms.data.selection.node.Keep"]["condition"]
+        assert condition == {
+            "torchms.data.filters.Filter": {
+                "exclude_elements": [16],
+                "elements": [1, 6, 8],
+                "maximum": {"total_energy": 0.0},
+                "known": ["band_gap"],
+            }
+        }
+
+        loaded = Node.load(tmp_path / "pipeline.yaml")
+        assert loaded == root
+        assert loaded.digest() == root.digest()
+
+    def test_a_condition_with_an_unknown_setting(self):
+        with pytest.raises(InvalidConfig, match=r"unknown fields \['max'\]"):
+            Node.from_mapping(keep(Filter, {"max": 3}))
+        with pytest.raises(InvalidConfig, match="unknown variant"):
+            Node.from_mapping(keep(CoreMofVariant, {"variant": "xyz"}))
+
 
 class TestSelections:
     def test_all_selections_in_one_file(self, dataset, storage, tmp_path):
@@ -645,10 +804,11 @@ class TestYaml:
         file = tmp_path / "pipeline.yaml"
         pipeline().save(file)
 
-        multiple, below = Multiple.import_path(), Below.import_path()
+        keep, below = Keep.import_path(), Below.import_path()
+        multiple = f"{__name__}.Multiple"
         assert yaml.safe_load(file.read_text()) == {
-            multiple: {
-                "k": 2,
+            keep: {
+                "condition": {multiple: {"k": 2}},
                 "children": [
                     {
                         "torchms.data.selection.node.Branch": {
@@ -659,7 +819,12 @@ class TestYaml:
                                         "limit": 15,
                                         "children": [
                                             "low",
-                                            {multiple: {"k": 3, "children": ["six"]}},
+                                            {
+                                                keep: {
+                                                    "condition": {multiple: {"k": 3}},
+                                                    "children": ["six"],
+                                                }
+                                            },
                                         ],
                                     }
                                 },
@@ -680,18 +845,17 @@ class TestYaml:
             assert torch.equal(loaded[name], built[name])
 
     def test_the_settings_are_typed(self):
-        at_least = AtLeast.import_path()
-        node = Node.from_mapping({at_least: {"minimum": 3, "children": ["a"]}})
+        node = Node.from_mapping(keep(AtLeast, {"minimum": 3}))
         # an integer for a float is a float: the steps are the same
-        assert node == AtLeast(3.0, children=(Leaf("a"),))
-        assert isinstance(node.minimum, float)
+        assert node == Keep(AtLeast(3.0), children=(Leaf("a"),))
+        assert isinstance(node.condition.minimum, float)
 
         with pytest.raises(InvalidConfig, match="must be int, found float"):
-            Node.from_mapping({Multiple.import_path(): {"k": 2.5}})
+            Node.from_mapping(keep(Multiple, {"k": 2.5}))
         with pytest.raises(InvalidConfig, match=r"unknown fields \['j'\]"):
-            Node.from_mapping({Multiple.import_path(): {"k": 2, "j": 1}})
+            Node.from_mapping(keep(Multiple, {"k": 2, "j": 1}))
         with pytest.raises(InvalidConfig, match=r"missing fields \['k'\]"):
-            Node.from_mapping({Multiple.import_path(): {}})
+            Node.from_mapping(keep(Multiple, {}))
 
     def test_the_place_of_an_error_is_named(self):
         branch = {"torchms.data.selection.Branch": {"children": ["a", {"x": 1}]}}
@@ -704,11 +868,19 @@ class TestYaml:
         [
             ({"a": 1, "b": 2}, "one class of node"),
             (3, "one class of node"),
-            ({"torchms.data.nothing.Node": {}}, "is not a node"),
-            ({"torchms.data.selection.Nothing": {}}, "is not a node"),
-            ({"torchms.data.selection.Selections": {}}, "is not a node"),
+            ({"torchms.data.nothing.Node": {}}, "is not a class"),
+            ({"torchms.data.selection.Nothing": {}}, "is not a class"),
+            ({"torchms.data.selection.Selections": {}}, "is not a Node"),
             ({"torchms.data.selection.Branch": {"children": "a"}}, "must be a list"),
-            ({"torchms.data.selection.Filter": {}}, "abstract"),
+            ({"torchms.data.selection.Keep": {"condition": 3}}, "one class of"),
+            (
+                {"torchms.data.selection.Keep": {"condition": {"math.pi": {}}}},
+                "is not a class",
+            ),
+            (
+                {"torchms.data.selection.Keep": {"condition": {"pathlib.Path": {}}}},
+                "is not a dataclass",
+            ),
             (
                 {"torchms.data.selection.Leaf": {"name": "a", "children": ["b"]}},
                 "no children",
@@ -726,12 +898,12 @@ class TestYaml:
 
     def test_a_class_defined_in_a_function_is_not_saved(self, tmp_path):
         @dataclass(frozen=True)
-        class Local(Filter):
-            def mask(self, structures):
+        class Local:
+            def __call__(self, structures):
                 return numbers(structures) > 0
 
         with pytest.raises(ValueError, match="defined in a function"):
-            Local(children=(Leaf("a"),)).save(tmp_path / "pipeline.yaml")
+            Keep(Local(), children=(Leaf("a"),)).save(tmp_path / "pipeline.yaml")
 
 
 def train_val_test(fractions=(0.8, 0.1, 0.1), seed=0):
@@ -773,7 +945,7 @@ class TestSplit:
         assert len(run(dataset, train_val_test(), storage)["train"]) == 24
 
     def test_a_split_of_a_selection(self, dataset, storage):
-        root = Multiple(3, children=(train_val_test((0.5, 0.3, 0.2)),))
+        root = Keep(Multiple(3), children=(train_val_test((0.5, 0.3, 0.2)),))
         selections = run(dataset, root, storage)
 
         # the 10 multiples of 3 are split, as 10 positions are
@@ -866,7 +1038,9 @@ class TestByProperty:
             assert selections[name].tolist() == list(range(part, N, 3))
 
     def test_after_a_filter(self, merged, storage):
-        selections = run(merged, Multiple(2, children=(standard_split(),)), storage)
+        selections = run(
+            merged, Keep(Multiple(2), children=(standard_split(),)), storage
+        )
 
         # the even numbers, in the part of their number
         assert selections["train"].tolist() == [0, 6, 12, 18, 24]
@@ -874,8 +1048,8 @@ class TestByProperty:
         assert selections["test"].tolist() == [2, 8, 14, 20, 26]
 
     def test_values_of_the_children(self, merged, storage):
-        root = Multiple(
-            2,
+        root = Keep(
+            Multiple(2),
             children=(
                 ByProperty(
                     "split", (2.0, 0.0, 1.0), children=standard_split().children
@@ -944,7 +1118,7 @@ class TestByProperty:
         standard_split().save(file)
 
         assert yaml.safe_load(file.read_text()) == {
-            "torchms.data.selection.published.StandardSplit": {
+            "torchms.data.selection.property.StandardSplit": {
                 "name": "split",
                 "values": None,
                 "children": ["train", "val", "test"],
@@ -987,19 +1161,19 @@ def published(storage, tmp_path, structures):
 
 class TestPublished:
     def test_unique(self, published, storage):
-        selections = run(published, Unique(children=(Leaf("unique"),)), storage)
+        selections = run(published, Keep(Unique(), children=(Leaf("unique"),)), storage)
 
         assert selections["unique"].tolist() == list(range(0, N, 2))
 
     def test_a_variant(self, published, storage):
-        root = CoreMofVariant("fsr", children=(Leaf("fsr"),))
+        root = Keep(CoreMofVariant("fsr"), children=(Leaf("fsr"),))
 
         assert run(published, root, storage)["fsr"].tolist() == list(range(1, N, 4))
 
     def test_every_variant(self, published, storage):
         root = Branch(
             children=tuple(
-                CoreMofVariant(name, children=(Leaf(name),))
+                Keep(CoreMofVariant(name), children=(Leaf(name),))
                 for name in CoreMofVariant.VARIANTS
             )
         )
@@ -1010,25 +1184,25 @@ class TestPublished:
 
     def test_an_unknown_variant(self):
         with pytest.raises(ValueError, match="unknown variant"):
-            CoreMofVariant("xyz", children=(Leaf("xyz"),))
+            CoreMofVariant("xyz")
 
     def test_without_the_property(self, dataset, storage):
-        with pytest.raises(ValueError, match='no property "unique"'):
-            run(dataset, Unique(children=(Leaf("unique"),)), storage)
-        with pytest.raises(ValueError, match='no property "variant"'):
-            run(dataset, CoreMofVariant("asr", children=(Leaf("asr"),)), storage)
+        with pytest.raises(KeyError, match='unknown label or property "unique"'):
+            run(dataset, Keep(Unique(), children=(Leaf("unique"),)), storage)
+        with pytest.raises(KeyError, match='unknown label or property "variant"'):
+            run(dataset, Keep(CoreMofVariant("asr"), children=(Leaf("asr"),)), storage)
 
     def test_yaml(self, tmp_path):
         root = Branch(
             children=(
-                Unique(children=(Leaf("unique"),)),
-                CoreMofVariant("ncr", children=(Leaf("ncr"),)),
+                Keep(Unique(), children=(Leaf("unique"),)),
+                Keep(CoreMofVariant("ncr"), children=(Leaf("ncr"),)),
             )
         )
         root.save(tmp_path / "pipeline.yaml")
         text = (tmp_path / "pipeline.yaml").read_text()
 
-        assert "torchms.data.selection.published.CoreMofVariant" in text
+        assert "torchms.data.filters.CoreMofVariant" in text
         assert "variant: ncr" in text
         assert Node.load(tmp_path / "pipeline.yaml") == root
 
@@ -1107,14 +1281,28 @@ class TestBound:
         )
 
         loader = auto_loader(
-            [selections.subset("even"), selections.subset("odd")],
-            batch_size=4,
-            counts=[1, 3],
+            [
+                Source(selections.subset("even"), name="even"),
+                Source(selections.subset("odd"), name="odd"),
+            ],
+            LoaderSet(4),
             device="cpu",
-            config=LoaderConfig(torch.device("cpu"), "ram", 4, 4, 0, "device", []),
+        )
+        assert loader.dataset.sources == ("even", "odd")
+
+    def test_the_parts_of_a_source_mixed(self, dataset, storage):
+        pipeline = Parity(children=(Leaf("even"), Leaf("odd"), Leaf("all")))
+        loader = auto_loader(
+            Source(dataset, pipeline, name="numbers"),
+            LoaderSet(
+                4,
+                ratio={"numbers/even": 1, "numbers/odd": 3},
+                config=LoaderConfig(torch.device("cpu"), "ram", 4, 4, 0, "device", []),
+            ),
+            device="cpu",
         )
 
-        assert loader.dataset.sources == ("even", "odd")
+        assert loader.dataset.sources == ("numbers/even", "numbers/odd")
         for batch in loader:
             assert batch.source.tolist() == [0, 1, 1, 1]
             assert (numbers(batch) % 2 == batch.source).all()

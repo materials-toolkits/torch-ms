@@ -1,4 +1,4 @@
-"""Nodes of a pipeline: Node, their base, and Leaf, Branch and Filter.
+"""Nodes of a pipeline: Node, their base, and Leaf, Branch and Keep.
 
 See torchms.data.selection.
 """
@@ -12,7 +12,7 @@ import json
 import os
 import subprocess
 import sys
-from abc import ABC, abstractmethod
+from abc import ABC
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -23,13 +23,20 @@ from jaxtyping import Bool
 from torch.utils.data import DataLoader
 
 from torchms.config import InvalidConfig, _build
-from torchms.data.auto import LoaderConfig, detect_config, detect_hardware, place
+from torchms.data.auto import (
+    LoaderConfig,
+    DatasetLike,
+    detect_config,
+    detect_hardware,
+    place,
+    resolve_source,
+)
 from torchms.data.batching import Structures
 from torchms.data.selection.selections import Dataset, Selection, Selections
 
 
 @dataclass(frozen=True)
-class Node(ABC):
+class Node(ABC):  # pylint: disable=too-many-public-methods
     """A node of a pipeline: gives a part of its selection to each child.
 
     A subclass is a frozen dataclass whose fields are its settings, and which
@@ -194,7 +201,7 @@ class Node(ABC):
 
     def select(
         self,
-        dataset: Dataset,
+        source: DatasetLike,
         cache: str | os.PathLike | bool = True,
         *,
         config: LoaderConfig | None = None,
@@ -211,8 +218,11 @@ class Node(ABC):
         file is written.
 
         Args:
-            dataset: The dataset given to the node. Its transform is not
-                applied to the structures given to the nodes.
+            source: Name of a published dataset ("mp-20"), path of an HDF5
+                file, or a dataset: one of load_dataset, for a revision of a
+                published dataset for instance, or a part made by another
+                pipeline. The transform of a dataset is not applied to the
+                structures given to the nodes.
             cache: The JSON file of the selections. True for the default
                 file of the dataset, see Selections.default_file, False to
                 compute without file.
@@ -229,10 +239,17 @@ class Node(ABC):
             dataset: Selections.subset gives the part of each one.
 
         Raises:
+            KeyError: If the source is neither a file nor a published dataset.
             ValueError: If two selections have the same name, if a node does
                 not give one row per child, or if the file of the selections is
                 the one of another pipeline or of a dataset of another size.
         """
+        dataset: Dataset
+        if isinstance(source, (str, os.PathLike)):
+            dataset = resolve_source(source)
+        else:
+            dataset = source
+
         plain = dataset.with_transform(None)
         num_structures = len(plain)
 
@@ -369,32 +386,79 @@ class Node(ABC):
 
     @classmethod
     def import_path(cls) -> str:
-        """The path of the class, which a pipeline is saved with.
-
-        Raises:
-            ValueError: If the class is defined in a function: it cannot be
-                imported back.
+        """The path of the class, which a pipeline is saved with, see path_of.
 
         Examples:
             >>> Branch.import_path()
             'torchms.data.selection.node.Branch'
         """
-        if "<locals>" in cls.__qualname__:
+        return Node.path_of(cls)
+
+    @staticmethod
+    def path_of(kind: type) -> str:
+        """The import path of a class: of a node, or of the condition of a Keep.
+
+        Raises:
+            ValueError: If the class is defined in a function: it cannot be
+                imported back.
+        """
+        if "<locals>" in kind.__qualname__:
             raise ValueError(
-                f"{cls.__qualname__} is defined in a function: a pipeline with "
+                f"{kind.__qualname__} is defined in a function: a pipeline with "
                 "it cannot be saved, define it in a module"
             )
 
-        return f"{cls.__module__}.{cls.__qualname__}"
+        return f"{kind.__module__}.{kind.__qualname__}"
+
+    @staticmethod
+    def changed(instance: Any) -> dict[str, Any]:
+        """The settings of a dataclass which differ from their defaults.
+
+        Examples:
+            >>> from torchms.data import Filter
+            >>> Node.changed(Filter(max_atoms=64))
+            {'max_atoms': 64}
+        """
+        settings = {}
+        for setting in dataclasses.fields(instance):
+            if not (setting.init and setting.repr):
+                continue
+
+            value = getattr(instance, setting.name)
+            if setting.default is not dataclasses.MISSING:
+                default = setting.default
+            elif setting.default_factory is not dataclasses.MISSING:
+                default = setting.default_factory()
+            else:
+                settings[setting.name] = value
+                continue
+
+            if value != default:
+                settings[setting.name] = value
+
+        return settings
 
     @staticmethod
     def plain(value: Any) -> Any:
         """A setting of a node as YAML writes it: tuples become lists.
 
+        A dataclass, the condition of a Keep, is written as the import path of
+        its class with the settings which differ from their defaults.
+
         Examples:
             >>> Node.plain({"elements": (1, 6), "limits": [(0, 1)]})
             {'elements': [1, 6], 'limits': [[0, 1]]}
+            >>> from torchms.data import Filter
+            >>> Node.plain(Filter(elements=(1, 6)))
+            {'torchms.data.filters.Filter': {'elements': [1, 6]}}
         """
+        if dataclasses.is_dataclass(value) and not isinstance(value, type):
+            return {
+                Node.path_of(type(value)): {
+                    name: Node.plain(item) for name, item in Node.changed(value).items()
+                }
+            }
+
         if isinstance(value, (tuple, list)):
             return [Node.plain(item) for item in value]
 
@@ -422,15 +486,18 @@ class Node(ABC):
         return {self.import_path(): settings}
 
     @staticmethod
-    def imported(path: str, where: str) -> type[Node]:
-        """The class of a node, from its import path.
+    def imported(path: str, where: str, base: type | None = None) -> type:
+        """A class from its import path: of a node, or of a condition of Keep.
 
         Args:
             path: Import path of the class, "module.Class".
-            where: Where the node is in the pipeline, for the errors.
+            where: Where the class is in the pipeline, for the errors.
+            base: The class it must be a subclass of: Node for a node, None
+                for a condition (see Keep).
 
         Raises:
-            InvalidConfig: If there is no such class, or if it is not a node.
+            InvalidConfig: If there is no such class, or if it is not a
+                subclass of base.
         """
         parts = path.split(".")
 
@@ -453,10 +520,28 @@ class Node(ABC):
                 found = getattr(found, attribute, None)
             break
 
-        if not (isinstance(found, type) and issubclass(found, Node)):
-            raise InvalidConfig(f'"{where}": {path} is not a node of a pipeline')
+        if not isinstance(found, type):
+            raise InvalidConfig(f'"{where}": {path} is not a class')
+
+        if base is not None and not issubclass(found, base):
+            raise InvalidConfig(f'"{where}": {path} is not a {base.__name__}')
 
         return found
+
+    @classmethod
+    def settings_from_mapping(
+        cls, settings: dict[str, Any], where: str  # pylint: disable=unused-argument
+    ) -> dict[str, Any]:
+        """The settings of a node, from what YAML reads: as they are.
+
+        A node whose settings are not written as they are given overrides it,
+        Keep for its condition.
+
+        Args:
+            settings: The settings read, without the children.
+            where: Where the node is in the pipeline, for the errors.
+        """
+        return settings
 
     @staticmethod
     def from_mapping(value: Any, where: str = "pipeline") -> Node:
@@ -469,7 +554,7 @@ class Node(ABC):
 
         Raises:
             InvalidConfig: If a node is not written as one class and its
-                settings, if a class is not a node, or if its settings are not
+                settings, if a class is not a Node, or if its settings are not
                 the fields of the class.
 
         Examples:
@@ -489,7 +574,7 @@ class Node(ABC):
             )
 
         ((path, settings),) = value.items()
-        cls = Node.imported(path, where)
+        cls = Node.imported(path, where, Node)
 
         settings = dict(settings or {})
         written = settings.pop("children", [])
@@ -502,7 +587,7 @@ class Node(ABC):
         )
 
         try:
-            node = _build(cls, settings, where)
+            node = _build(cls, cls.settings_from_mapping(settings, where), where)
             return dataclasses.replace(node, children=children)
         except (TypeError, ValueError) as error:
             raise InvalidConfig(f'"{where}": {error}') from error
@@ -599,15 +684,107 @@ class Branch(Node):
 
 
 @dataclass(frozen=True)
-class Filter(Node):
+class Keep(Node):
     """Keep the structures which pass a condition: one child.
 
-    A subclass gives the condition, mask, on the structures of a batch.
+    The condition is a frozen dataclass called on the structures of a batch,
+    which gives the mask of the structures kept: Filter, Unique and
+    CoreMofVariant of torchms.data, or one of your own (see
+    torchms.data.filters). A dataclass, so that it says what it does: its
+    repr names the selections and their file, see Node.routes, and it is
+    written to YAML with its settings.
+
+    Attributes:
+        condition: The condition, called on the structures of a batch.
+
+    Examples:
+        >>> from torchms.data import Filter
+        >>> node = Keep(Filter(max_atoms=4), children=(Leaf("small"),))
+        >>> node
+        Keep(Filter(max_atoms=4))
+        >>> structures = Structures.collate([Structures.diamond(), Structures.water()])
+        >>> node.assign(structures)
+        tensor([[False,  True]])
     """
 
-    @abstractmethod
-    def mask(self, structures: Structures) -> Bool[torch.Tensor, "n_struct"]:
-        """Mask of the structures of a batch which are kept."""
+    condition: Any
+
+    def __post_init__(self):
+        condition = self.condition
+        if not (
+            dataclasses.is_dataclass(condition)
+            and not isinstance(condition, type)
+            and type(condition).__dataclass_params__.frozen  # type: ignore
+            and callable(condition)
+        ):
+            raise TypeError(
+                "the condition of Keep must be a frozen dataclass called on the "
+                f"structures, not {condition!r}: write one with "
+                "@dataclass(frozen=True) and __call__(self, structures), see "
+                "torchms.data.filters"
+            )
+
+        # a node is built without its children when it is loaded, see
+        # Node.from_mapping, and given them after
+        if len(self.children) > 1:
+            raise ValueError(f"{self!r} has one child, not {len(self.children)}")
+
+    def __repr__(self) -> str:
+        return f"Keep({Keep.describe(self.condition)})"
+
+    @staticmethod
+    def describe(condition: Any) -> str:
+        """The condition, with the settings which differ from their defaults.
+
+        Examples:
+            >>> from torchms.data import Filter
+            >>> Keep.describe(Filter(max_atoms=64, periodic=True))
+            'Filter(max_atoms=64, periodic=True)'
+        """
+        settings = ", ".join(
+            f"{name}={value!r}" for name, value in Node.changed(condition).items()
+        )
+
+        return f"{type(condition).__qualname__}({settings})"
 
     def assign(self, structures: Structures) -> Bool[torch.Tensor, "1 n_struct"]:
-        return self.mask(structures).unsqueeze(0)
+        return self.condition(structures).unsqueeze(0)
+
+    def modules(self) -> set[str]:
+        """Modules of the nodes and of the condition: its code is tracked too.
+
+        Examples:
+            >>> from torchms.data import Unique
+            >>> sorted(Keep(Unique(), children=(Leaf("a"),)).modules())
+            ['torchms.data.filters', 'torchms.data.selection.node']
+        """
+        return super().modules() | {type(self.condition).__module__}
+
+    @classmethod
+    def settings_from_mapping(
+        cls, settings: dict[str, Any], where: str
+    ) -> dict[str, Any]:
+        """The condition built from its class and its settings, see Node.plain.
+
+        Raises:
+            InvalidConfig: If the condition is not one class with its settings,
+                or if its settings are not the fields of the class.
+        """
+        written = settings.get("condition")
+        location = f"{where}.condition"
+        if not isinstance(written, Mapping) or len(written) != 1:
+            raise InvalidConfig(
+                f'"{location}" must be one class of condition with its settings'
+            )
+
+        ((path, given),) = written.items()
+        condition = Node.imported(path, location)
+        if not dataclasses.is_dataclass(condition):
+            raise InvalidConfig(f'"{location}": {path} is not a dataclass')
+
+        try:
+            built = _build(condition, dict(given or {}), location)
+        except (TypeError, ValueError) as error:
+            raise InvalidConfig(f'"{location}": {error}') from error
+
+        return {**settings, "condition": built}

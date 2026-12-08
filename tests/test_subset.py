@@ -4,6 +4,7 @@ import dataclasses
 
 import pytest
 import torch
+from helpers.loaders import Loaders
 from torch.utils.data import DataLoader
 
 from torchms.data import (
@@ -11,10 +12,12 @@ from torchms.data import (
     HDF5Dataset,
     InMemoryDataset,
     Structures,
+    LoaderSet,
+    Source,
     auto_loader,
 )
 from torchms.data.auto import dataset_size
-from torchms.data.selection import Leaf, Split
+from torchms.data.selection import Keep, Leaf, Split
 
 N = 40
 
@@ -151,7 +154,7 @@ class TestSubset:
         subset = hdf5.subset(index)
         source = subset if storage == "file" else InMemoryDataset.from_hdf5(subset)
 
-        loader = auto_loader(source, batch_size=4, device="cpu")
+        loader = Loaders.one(source, batch_size=4, device="cpu")
         seen = [n for batch in loader for n in numbers(batch)]
 
         assert len(loader) == 3 and sorted(seen) == index
@@ -194,30 +197,23 @@ class TestFilter:
 
         assert kept[:].properties["number"].tolist() == [-38.0, -39.0]
 
-    def test_auto_loader(self, hdf5):
-        loader = auto_loader(
-            hdf5.hdf5_file,
-            batch_size=4,
-            filter=Filter(known=("total_energy",)),
-            device="cpu",
-        )
+    def test_auto_loader_of_a_part(self, hdf5):
+        keep = Keep(Filter(known=("total_energy",)), children=(Leaf("a"),))
+        part = keep.select(hdf5.hdf5_file, cache=False, device="cpu").subset("a")
+        loader = Loaders.one(part, batch_size=4, device="cpu")
 
         assert sorted(n for batch in loader for n in numbers(batch)) == [
             n for n in range(N) if n != 5
         ]
 
-    def test_a_filter_per_source(self, hdf5):
+    def test_a_part_and_a_file(self, hdf5):
+        keep = Keep(Filter(maximum={"number": 2}), children=(Leaf("a"),))
+        part = keep.select(hdf5, cache=False, device="cpu").subset("a")
         loader = auto_loader(
-            [hdf5, hdf5],
-            batch_size=4,
-            filter=[Filter(maximum={"number": 2}), None],
-            device="cpu",
+            [Source(part, name="a"), hdf5.hdf5_file], LoaderSet(4), device="cpu"
         )
 
         assert len(loader.dataset) == 3 + N
-
-        with pytest.raises(ValueError, match="one filter per source"):
-            auto_loader([hdf5, hdf5], batch_size=4, filter=[None], device="cpu")
 
 
 STORAGES = [
@@ -307,7 +303,7 @@ class TestSameEverywhere:
         device = "cuda" if storage == "cuda" else "cpu"
         condition = Filter(equal={"odd": 0}, max_atoms=5)
 
-        loader = auto_loader(dataset, batch_size=4, filter=condition, device=device)
+        loader = Loaders.one(dataset.filter(condition), batch_size=4, device=device)
         batches = list(loader)
 
         assert sorted(n for batch in batches for n in numbers(batch)) == numbers(

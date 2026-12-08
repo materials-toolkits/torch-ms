@@ -85,9 +85,11 @@ class Selections:
         """The part of the dataset of a selection, named after it.
 
         It is a subset of the dataset (see HDF5Dataset.subset), with its
-        transform, whose source is named after the selection: auto_loader
-        gives its name in loader.dataset.sources. A part of a dataset in
-        memory of several sources keeps their names.
+        transform, whose source is named after the selection, in
+        dataset.sources once in memory. A part of a dataset in memory of
+        several sources keeps their names. auto_loader takes the pipeline
+        instead, Source(dataset, pipeline), and names the part
+        "<source>/<selection>".
 
         Raises:
             KeyError: If there is no selection of this name.

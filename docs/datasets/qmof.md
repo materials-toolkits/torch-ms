@@ -12,7 +12,9 @@ coordination polymers relaxed with PBE-D3(BJ). It is the database of the
 | With a band gap at HLE17 / HSE06* / HSE06 | 10,756 / 10,811 / 10,810 |
 
 ```{.python notest}
-dataset = load_dataset("qmof")
+from torchms.data import LoaderSet, auto_loader
+
+loader = auto_loader("qmof", LoaderSet(128, shuffle=True))
 ```
 
 ## Labels
@@ -56,9 +58,11 @@ dataset = load_dataset("qmof")
 batches which fit on a GPU.
 
 ```{.python notest}
-from torchms.data import Filter, load_dataset
+from torchms.data import Filter
+from torchms.data.selection import Keep, Leaf
 
-dataset = load_dataset("qmof", filter=Filter(max_atoms=200))
+pipeline = Keep(Filter(max_atoms=200), children=(Leaf("small"),))
+small = pipeline.select("qmof").subset("small")
 ```
 
 | Filter | Keeps, of 20,372 |
@@ -70,7 +74,7 @@ dataset = load_dataset("qmof", filter=Filter(max_atoms=200))
 | `Filter(known=("band_gap_hse06",))`, with a band gap at HSE06 | 10,810 |
 | `Filter(equal={"net_magmom": 0})`, not magnetic | 17,299 |
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

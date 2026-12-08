@@ -3,8 +3,8 @@ import dataclasses
 import pytest
 import torch
 
-from torchms.data import Structures
-from torchms.data.filters import Filter
+from torchms.data import HDF5Dataset, Structures
+from torchms.data.filters import CoreMofVariant, Filter, Unique
 
 
 def make_batch():
@@ -121,3 +121,55 @@ def test_unknown_name():
 
 def test_settings_are_shown():
     assert "max_atoms=64" in repr(Filter(max_atoms=64, equal={"disorder": 0}))
+
+
+def test_a_filter_is_frozen():
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        Filter().max_atoms = 3  # type: ignore[misc]
+
+
+def published() -> Structures:
+    """Three structures with the properties of the published files."""
+    batch = make_batch()
+    batch.properties = {
+        "unique": torch.tensor([1.0, 0.0, 1.0]),
+        "variant": torch.tensor([0.0, 1.0, 3.0]),
+    }
+    return batch
+
+
+def test_unique():
+    assert Unique()(published()).tolist() == [True, False, True]
+
+
+@pytest.mark.parametrize(
+    "variant, expected",
+    [
+        ("asr", [True, False, False]),
+        ("fsr", [False, True, False]),
+        ("ion", [False, False, False]),
+        ("ncr", [False, False, True]),
+    ],
+)
+def test_core_mof_variant(variant, expected):
+    assert CoreMofVariant(variant)(published()).tolist() == expected
+
+
+def test_an_unknown_variant():
+    with pytest.raises(ValueError, match="unknown variant"):
+        CoreMofVariant("xyz")
+
+
+def test_without_the_property():
+    with pytest.raises(KeyError, match='unknown label or property "unique"'):
+        Unique()(make_batch())
+    with pytest.raises(KeyError, match='unknown label or property "variant"'):
+        CoreMofVariant("asr")(make_batch())
+
+
+def test_a_condition_given_to_a_dataset(tmp_path):
+    HDF5Dataset.from_structures(tmp_path / "all.hdf5", published())
+    dataset = HDF5Dataset(tmp_path / "all.hdf5")
+
+    assert dataset.filter(Unique()).indices.tolist() == [0, 2]
+    assert dataset.filter(CoreMofVariant("ncr")).indices.tolist() == [2]

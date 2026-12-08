@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 import torch
 
-from torchms.data import HDF5Dataset, Structures
-from torchms.data.selection import CoreMofVariant, Leaf, Unique
+from torchms.data import CoreMofVariant, HDF5Dataset, Structures, Unique
+from torchms.data.selection import Keep, Leaf
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
 
@@ -55,7 +55,7 @@ class TestMark:
         assert marking.verify(rows) == 4
 
         dataset = HDF5Dataset(marking.destination)
-        selections = Unique(children=(Leaf("unique"),)).select(
+        selections = Keep(Unique(), children=(Leaf("unique"),)).select(
             dataset, cache=False, device="cpu"
         )
         assert selections["unique"].tolist() == [0, 3, 4, 8]
@@ -101,5 +101,5 @@ class TestMerge:
             assert data_file["properties/variant"][:].tolist() == [0, 0, 0, 1, 1]
 
         dataset = HDF5Dataset(merge.destination)
-        fsr = CoreMofVariant("fsr", children=(Leaf("fsr"),))
+        fsr = Keep(CoreMofVariant("fsr"), children=(Leaf("fsr"),))
         assert fsr.select(dataset, cache=False, device="cpu")["fsr"].tolist() == [3, 4]

@@ -1,4 +1,4 @@
-"""ByProperty: a child per value of a property of the structures.
+"""ByProperty: a child per value of a property; StandardSplit, the published split.
 
 See torchms.data.selection.
 """
@@ -20,7 +20,7 @@ class ByProperty(Node):
 
     Every structure must have the value of a child: a structure of another
     value, or without one (NaN), raises an error instead of being dropped. A
-    Filter before the node drops structures on purpose.
+    Keep before the node drops structures on purpose.
 
     Attributes:
         name: Name of the property, in Structures.properties.
@@ -81,3 +81,29 @@ class ByProperty(Node):
             )
 
         return masks
+
+
+@dataclass(frozen=True)
+class StandardSplit(ByProperty):
+    """Give back the published split of a dataset: train, val and test of mp-20.
+
+    The structures of a dataset published in parts have the property "split",
+    the position of their part (0 for train, 1 for val, 2 for test). A child
+    per part, in their order: two for alex-mp-20, which has no test set.
+
+    ```python
+    pipeline = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
+    train = pipeline.select("mp-20").subset("train")
+    ```
+
+    Attributes:
+        name: Name of the property, "split".
+        values: None, the parts in their order.
+
+    Examples:
+        >>> from torchms.data.selection import Leaf
+        >>> StandardSplit(children=(Leaf("train"), Leaf("test"))).routes()["test"]
+        ("StandardSplit(name='split', values=None)[1]",)
+    """
+
+    name: str = "split"

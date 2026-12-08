@@ -14,13 +14,12 @@ computed with the PBE functional.
 Structures have 1 to 444 atoms (median 6).
 
 ```{.python notest}
-from torchms.data import load_dataset
-from torchms.data.selection import Leaf, Unique
+from torchms.data import Unique
+from torchms.data.selection import Keep, Leaf
 
-dataset = load_dataset("lematerial")       # 5,335,299 structures
-
-# one structure per fingerprint: 4,927,038
-unique = Unique(children=(Leaf("unique"),)).select(dataset).subset("unique")
+# one structure per fingerprint: 4,927,038 of 5,335,299
+pipeline = Keep(Unique(), children=(Leaf("unique"),))
+unique = pipeline.select("lematerial").subset("unique")
 ```
 
 The dataset is one file: each structure has the property `unique`, 1 for the structure with
@@ -74,11 +73,13 @@ computed from the total energies of the dataset.
 one structure per fingerprint with `Unique`.
 
 ```{.python notest}
-from torchms.data import Filter, load_dataset
-from torchms.data.selection import Leaf, Unique
+from torchms.data import Filter, Unique
+from torchms.data.selection import Keep, Leaf
 
-dataset = load_dataset("lematerial", filter=Filter(maximum={"total_energy": 0.0}))
-dataset = Unique(children=(Leaf("unique"),)).select(dataset).subset("unique")
+pipeline = Keep(Filter(maximum={"total_energy": 0.0}), children=(
+    Keep(Unique(), children=(Leaf("unique"),)),
+))
+unique = pipeline.select("lematerial").subset("unique")
 ```
 
 | Filter | Keeps, of every structure / with `Unique` |
@@ -101,7 +102,7 @@ The corrupt entry `oqmd-2969647` has a negative energy and passes the recommende
 is 1.32 eV/atom above the hull: every filter on the energy above the hull of this table
 removes it.
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

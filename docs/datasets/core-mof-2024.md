@@ -13,13 +13,16 @@ the earlier version of the database.
 | `ncr`, 3, not computation-ready | 1,826 | 849,226 | 10 to 11,696, median 240 |
 
 ```{.python notest}
-from torchms.data import load_dataset
-from torchms.data.selection import CoreMofVariant, Leaf
+from torchms.data import CoreMofVariant
+from torchms.data.selection import Branch, Keep, Leaf
 
-dataset = load_dataset("core-mof-2024")   # the four variants: 4,488 structures
-
-asr = CoreMofVariant("asr", children=(Leaf("asr"),)).select(dataset).subset("asr")
-ncr = CoreMofVariant("ncr", children=(Leaf("ncr"),)).select(dataset).subset("ncr")
+# the file holds the four variants, 4,488 structures: keep one
+variants = Branch(children=(
+    Keep(CoreMofVariant("asr"), children=(Leaf("asr"),)),
+    Keep(CoreMofVariant("ncr"), children=(Leaf("ncr"),)),
+))
+selections = variants.select("core-mof-2024")
+asr, ncr = selections.subset("asr"), selections.subset("ncr")
 ```
 
 !!! warning "A MOF is in the file once per variant"
@@ -76,11 +79,13 @@ The three stabilities are `NaN` when the source says `unknown`: 9 structures of 
 The source already removed what it judged unfit from these variants.
 
 ```{.python notest}
-from torchms.data import Filter, load_dataset
-from torchms.data.selection import CoreMofVariant, Leaf
+from torchms.data import CoreMofVariant, Filter
+from torchms.data.selection import Keep, Leaf
 
-dataset = load_dataset("core-mof-2024", filter=Filter(max_atoms=500))
-dataset = CoreMofVariant("asr", children=(Leaf("asr"),)).select(dataset).subset("asr")
+pipeline = Keep(CoreMofVariant("asr"), children=(
+    Keep(Filter(max_atoms=500), children=(Leaf("asr"),)),
+))
+asr = pipeline.select("core-mof-2024").subset("asr")
 ```
 
 | Filter | Keeps, of `asr` / `fsr` / `ion` / `ncr` |
@@ -94,7 +99,7 @@ dataset = CoreMofVariant("asr", children=(Leaf("asr"),)).select(dataset).subset(
 `ncr` has no property: a filter on one drops all of its structures, their values are `NaN`.
 Do not train on `ncr` as it is.
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

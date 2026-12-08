@@ -17,7 +17,9 @@ holds positions in Å, see [Periodicity](../design/periodicity.md).
 | Elements | H, C, N, O, F, P, S, Cl, Br, I |
 
 ```{.python notest}
-dataset = load_dataset("zinc250k")
+from torchms.data import LoaderSet, auto_loader
+
+loader = auto_loader("zinc250k", LoaderSet(128, shuffle=True))
 ```
 
 !!! note "ZINC and redistribution"
@@ -52,7 +54,7 @@ The four labels (`total_energy`, `band_gap`, ...) are `NaN`.
 - **Charged molecules** are in the source (protonated amines, for instance) and are kept.
 - **No bond is stored**, as for every dataset: graphs are built from the positions.
 - **No split.** Papers draw their own, as a `Split((0.8, 0.1, 0.1))`, see
-  [Splitting a dataset](../guide/datasets.md#splitting-a-dataset).
+  [Splitting](../guide/datasets.md#splitting-split).
 - **Licence.** The table comes from the repository of the paper (Apache 2.0); the molecules
   come from ZINC: free to use, significant portions not to be redistributed without written
   permission.
@@ -64,9 +66,11 @@ The four labels (`total_energy`, `band_gap`, ...) are `NaN`.
 **Recommended**: the molecules whose relaxation converged, which is all of them but two.
 
 ```{.python notest}
-from torchms.data import Filter, load_dataset
+from torchms.data import Filter
+from torchms.data.selection import Keep, Leaf
 
-dataset = load_dataset("zinc250k", filter=Filter(equal={"mmff_converged": 1}))
+pipeline = Keep(Filter(equal={"mmff_converged": 1}), children=(Leaf("converged"),))
+converged = pipeline.select("zinc250k").subset("converged")
 ```
 
 | Filter | Keeps, of 249,427 |
@@ -76,7 +80,7 @@ dataset = load_dataset("zinc250k", filter=Filter(equal={"mmff_converged": 1}))
 | `Filter(minimum={"qed": 0.5})`, the more drug-like | 228,905 |
 | `Filter(elements=(1, 6, 7, 8))`, the elements of QM9 without fluorine | 102,452 |
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

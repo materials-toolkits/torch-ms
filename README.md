@@ -21,22 +21,25 @@ estimator from Hugging Face. To pin a commit, end the address with it:
 
 ## Datasets
 
-Preprocessed datasets are published on Hugging Face, in the same HDF5 format, and load
-directly as batched `Structures`:
+Preprocessed datasets are published on Hugging Face, in the same HDF5 format, and are used by
+their name, given as batched `Structures`:
 
 ```python
-from torchms.data import load_dataset  # needs the "hub" extra
+from torchms.data import LoaderSet, auto_loader  # needs the "hub" extra
 
-dataset = load_dataset("mp-20")  # every structure of MP-20
-structures = dataset[:32]
+loader = auto_loader("mp-20", LoaderSet(128, shuffle=True))  # every structure of MP-20
+for structures in loader:
+    ...
 ```
 
-`load_dataset` takes the name of the first column: each dataset is one file, `all.hdf5`.
-`available_datasets()` lists them, `dataset_url("oqmd")` gives the URL of a file, and
-`HDF5Dataset.from_hub(repo_id, filename)` loads a file of any repository. What the source
-published as several files (the training, validation and test sets of a benchmark, the
+A dataset is the name of the first column: each dataset is one file, `all.hdf5`.
+`available_datasets()` lists them, `dataset_url("oqmd")` gives the URL of a file. What the
+source published as several files (the training, validation and test sets of a benchmark, the
 structures without duplicates, a variant of CoRE MOF) is a property of the structures, which a
-node of a pipeline gives back: `StandardSplit`, `Unique` or `CoreMofVariant`.
+pipeline gives back: `StandardSplit`, `Keep(Unique())` or `Keep(CoreMofVariant("fsr"))`.
+`load_dataset("mp-20")` gives the dataset itself, to look at its structures, `dataset[:32]`,
+or to choose its revision; `HDF5Dataset.from_hub(repo_id, filename)` loads a file of any
+repository.
 
 | Name | Dataset | Repository | Published files | Structures | Labels |
 |---|---|---|---|---|---|
@@ -55,34 +58,41 @@ node of a pipeline gives back: `StandardSplit`, `Unique` or `CoreMofVariant`.
 | `zinc250k` | ZINC250k, molecules, positions from RDKit | [materials-toolkits/zinc250k](https://huggingface.co/datasets/materials-toolkits/zinc250k) | | 249,427 | 4 properties, no energy |
 
 Molecules are structures which are not periodic (`structures.pbc`). Crystals and molecules have
-the same format and are loaded together: `auto_loader(["mp-20", "qm9"], batch_size=128)`.
+the same format and are loaded together: `auto_loader(["mp-20", "qm9"], LoaderSet(128))`.
 The labels of a dataset beyond the four common ones are in `structures.properties`. ZINC20 in
 3D and the MOFs of the Cambridge Structural Database are built locally by a script, see the
 documentation.
 
-A dataset is filtered when it is loaded, split by a pipeline of selections (the published
-split of a benchmark, or at random from a seed), and mixed with others in fixed shares per
-batch:
+A pipeline of selections, selected from the name of a dataset, keeps some of its structures
+and splits them (the published split of a benchmark, or at random from a seed): it is computed
+once, then read from the cache. Sources, each with its pipeline, give a loader per set, its
+parts, `"<source>/<selection>"`, mixed in fixed shares per batch:
 
 ```python
-from torchms.data import Filter, auto_loader, load_dataset
-from torchms.data.selection import Leaf, Split, StandardSplit
+from torchms.data import Filter, LoaderSet, Source, auto_loader
+from torchms.data.selection import Keep, Leaf, Split, StandardSplit
 
 # the published training set of MP-20
 mp20 = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
-crystals = mp20.select(load_dataset("mp-20")).subset("train")
 
 # QM9 without its uncharacterized molecules, split at random
-qm9 = load_dataset("qm9", filter=Filter(equal={"uncharacterized": 0}))
-split = Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test")))
-molecules = split.select(qm9).subset("train")
+qm9 = Keep(Filter(equal={"uncharacterized": 0}), children=(
+    Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test"))),
+))
 
-# 64 crystals and 64 molecules in every batch
-loader = auto_loader([crystals, molecules], batch_size=128, counts=[64, 64], shuffle=True)
+# a loader per set: 64 crystals and 64 molecules in every training batch
+train, val = auto_loader(
+    [Source("mp-20", mp20), Source("qm9", qm9)],
+    [
+        LoaderSet(128, ratio={"mp-20/train": 0.5, "qm9/train": 0.5}, shuffle=True),
+        LoaderSet(512, parts=["mp-20/val", "qm9/val"]),
+    ],
+)
 ```
 
-Datasets are complete and unfiltered: unphysical labels of the sources are kept, filter
-them when loading or preprocessing. Missing labels are NaN. `Unique` drops the duplicates
+Datasets are complete and unfiltered: unphysical labels of the sources are kept, drop them
+with a `Keep(Filter(...))` of a pipeline or when preprocessing. Missing labels are NaN.
+`Keep(Unique())` drops the duplicates
 marked by the source (OQMD) or sharing a fingerprint (LeMat-Bulk), keeping the structure with
 the lowest energy. The dataset cards describe the selection, the labels and
 the checks of each dataset. OQMD and LeMat-Bulk come with an `*_index.parquet` giving the
@@ -245,12 +255,13 @@ of other projects, rewritten with PyTorch and the graphs of the library.
 | | DiffCSP | `DiffCSPGeneration` | crystals, with their elements | official |
 
 ```python
-from torchms.data import load_dataset
+from torchms.data import LoaderSet, auto_loader
 from torchms.models import M3GNet
 
-dataset = load_dataset("mp-20", transform=M3GNet.transform())
 model = M3GNet.from_pretrained(device="cuda")
-energy = model(dataset[:32].to("cuda"))
+loader = auto_loader("mp-20", LoaderSet(128, transform=M3GNet.transform()), device="cuda")
+for structures in loader:        # on the GPU, with the graph built there
+    energy = model(structures)   # (128,), eV
 ```
 
 A model does not build its graph: its class gives the transform which attaches it to the

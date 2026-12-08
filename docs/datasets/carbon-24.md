@@ -11,15 +11,19 @@ from the AIRSS carbon data of C. J. Pickard (2020).
 | total | 10,153 |
 
 ```{.python notest}
-from torchms.data import load_dataset
+from torchms.data import LoaderSet, Source, auto_loader
 from torchms.data.selection import Leaf, StandardSplit
 
-dataset = load_dataset("carbon-24")         # every structure, in one file
-
-# the published split
+# the published split, selected from the name: every structure is in one file
 split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
-selections = split.select(dataset)
-train = selections.subset("train")
+train, val, test = auto_loader(
+    Source("carbon-24", split),
+    [
+        LoaderSet(128, parts=["carbon-24/train"], shuffle=True),
+        LoaderSet(512, parts=["carbon-24/val"]),
+        LoaderSet(512, parts=["carbon-24/test"]),
+    ],
+)
 ```
 
 The dataset is one file: each structure has the property `split`, the part its source put it
@@ -46,16 +50,12 @@ about 1e-5 eV/atom.
 
 **No filter is needed**: every structure has its total energy, 6 to 24 atoms, and only carbon.
 
-```{.python notest}
-from torchms.data import load_dataset
-
-dataset = load_dataset("carbon-24")               # recommended: everything
-```
+The recommended filter is none: the published split as it is, see above.
 
 A filter on the number of atoms, `Filter(max_atoms=12)` for instance, is the only one which
 selects something here: the three other labels are `NaN` for every structure.
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

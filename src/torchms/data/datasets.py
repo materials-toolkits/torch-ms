@@ -11,11 +11,11 @@ materials-toolkits/<name>:
 | mpts-52 | train, val, test: StandardSplit |
 | alex-mp-20 | train, val: StandardSplit |
 | materials-project | |
-| oqmd | unique: Unique |
-| lematerial | unique: Unique |
+| oqmd | unique: Keep(Unique()) |
+| lematerial | unique: Keep(Unique()) |
 | qmof | |
-| core-mof | asr, fsr: CoreMofVariant |
-| core-mof-2024 | asr, fsr, ion, ncr: CoreMofVariant |
+| core-mof | asr, fsr: Keep(CoreMofVariant(...)) |
+| core-mof-2024 | asr, fsr, ion, ncr: Keep(CoreMofVariant(...)) |
 | qm9 | |
 | zinc250k | |
 
@@ -24,19 +24,32 @@ metal-organic frameworks, qm9 and zinc250k organic molecules, which are not
 periodic. They all have the same format and can be loaded together, see
 auto_loader.
 
+The name is all a dataset needs: auto_loader("mp-20", LoaderSet(128)) gives
+its batches,
+and a pipeline of torchms.data.selection selects from it,
+pipeline.select("mp-20"). Both download it on the first call.
+
 What a dataset was published in, several files, is a property of its
 structures: the part of each structure of mp-20 (train, val, test), whether a
 structure of lematerial is kept without its duplicates, the variant of a
-structure of core-mof. A node of torchms.data.selection gives each one back:
+structure of core-mof. A pipeline gives each one back:
 
 ```python
-from torchms.data import load_dataset
 from torchms.data.selection import Leaf, StandardSplit
 
-dataset = load_dataset("mp-20")
 split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
-train = split.select(dataset).subset("train")
+train = split.select("mp-20").subset("train")
+train, val = auto_loader(
+    Source("mp-20", split),
+    [LoaderSet(128, parts=["mp-20/train"]), LoaderSet(512, parts=["mp-20/val"])],
+)
 ```
+
+load_dataset is not needed to train or to select. It is there to look at a
+dataset, its size and some of its structures, and to turn off what is chosen
+for you: a revision or a token of Hugging Face, a transform of your own, your
+own DataLoader. What it loads is given to Node.select as it is, and to
+auto_loader as Source(dataset, name="mp-20").
 """
 
 from __future__ import annotations
@@ -44,7 +57,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, ClassVar
 
-import torch
 
 from torchms.data.batching import Structures
 from torchms.data.hdf5 import HDF5Dataset
@@ -62,13 +74,14 @@ class DatasetAlias:
         license: License of the data, None when it is the one of its source,
             given on the page of the dataset.
         files: The other files of its repository, "<file>.hdf5", which the
-            dataset was published in before all.hdf5 and which node gives
-            back: in the order of the values of its property for
+            dataset was published in before all.hdf5 and which given_by
+            gives back: in the order of the values of its property for
             StandardSplit and CoreMofVariant. Empty for a dataset published
             in one file.
-        node: The node of torchms.data.selection which gives them back,
-            reading the property: "StandardSplit", "Unique" or
-            "CoreMofVariant". Empty for a dataset published in one file.
+        given_by: What gives them back, reading the property: the node
+            "StandardSplit" of torchms.data.selection, or the condition
+            "Unique" or "CoreMofVariant" of torchms.data, kept by a Keep.
+            Empty for a dataset published in one file.
         FILE: The file of every dataset in its repository.
     """
 
@@ -76,9 +89,28 @@ class DatasetAlias:
     description: str
     license: str | None = None
     files: tuple[str, ...] = ()
-    node: str = ""
+    given_by: str = ""
 
     FILE: ClassVar[str] = "all.hdf5"
+
+    def pipeline(self, file: str) -> str:
+        """The pipeline which gives back one of the files, as it is written.
+
+        Examples:
+            >>> DATASETS["core-mof"].pipeline("fsr")
+            'Keep(CoreMofVariant("fsr"), children=(Leaf("fsr"),))'
+            >>> DATASETS["mp-20"].pipeline("val")
+            'StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))'
+        """
+        if self.given_by == "StandardSplit":
+            leaves = ", ".join(f'Leaf("{name}")' for name in self.files)
+            return f"StandardSplit(children=({leaves}))"
+
+        condition = (
+            "Unique()" if self.given_by == "Unique" else f'{self.given_by}("{file}")'
+        )
+
+        return f'Keep({condition}, children=(Leaf("{file}"),))'
 
 
 _PARTS = ("train", "val", "test")
@@ -88,20 +120,20 @@ DATASETS: dict[str, DatasetAlias] = {
         "materials-toolkits/perov-5",
         "18,928 perovskites with 5 atoms (CDVAE): formation energy, band gap",
         files=_PARTS,
-        node="StandardSplit",
+        given_by="StandardSplit",
     ),
     "carbon-24": DatasetAlias(
         "materials-toolkits/carbon-24",
         "10,153 carbon structures with 6 to 24 atoms (CDVAE): total energy",
         files=_PARTS,
-        node="StandardSplit",
+        given_by="StandardSplit",
     ),
     "mp-20": DatasetAlias(
         "materials-toolkits/mp-20",
         "45,229 structures of the Materials Project with at most 20 atoms (CDVAE): "
         "formation energy, energy above hull, band gap",
         files=_PARTS,
-        node="StandardSplit",
+        given_by="StandardSplit",
     ),
     "mpts-52": DatasetAlias(
         "materials-toolkits/mpts-52",
@@ -109,7 +141,7 @@ DATASETS: dict[str, DatasetAlias] = {
         "atoms, split by the year of their first publication (MPTS-52, as "
         "released with DiffCSP): formation energy, energy above hull",
         files=_PARTS,
-        node="StandardSplit",
+        given_by="StandardSplit",
     ),
     "alex-mp-20": DatasetAlias(
         "materials-toolkits/alex-mp-20",
@@ -119,7 +151,7 @@ DATASETS: dict[str, DatasetAlias] = {
         "group, bulk moduli, magnetic density, HHI score",
         "CC BY 4.0",
         files=("train", "val"),
-        node="StandardSplit",
+        given_by="StandardSplit",
     ),
     "materials-project": DatasetAlias(
         "materials-toolkits/materials-project",
@@ -132,7 +164,7 @@ DATASETS: dict[str, DatasetAlias] = {
         "by OQMD (property unique): total energy, formation energy, stability, "
         "band gap",
         files=("unique",),
-        node="Unique",
+        given_by="Unique",
     ),
     "lematerial": DatasetAlias(
         "materials-toolkits/lematerial",
@@ -140,7 +172,7 @@ DATASETS: dict[str, DatasetAlias] = {
         "structure per fingerprint (property unique): total energy, energy above "
         "hull",
         files=("unique",),
-        node="Unique",
+        given_by="Unique",
     ),
     "qmof": DatasetAlias(
         "materials-toolkits/qmof",
@@ -157,7 +189,7 @@ DATASETS: dict[str, DatasetAlias] = {
         "diameters, surface areas, void fraction, density",
         "CC BY 4.0",
         files=("asr", "fsr"),
-        node="CoreMofVariant",
+        given_by="CoreMofVariant",
     ),
     "core-mof-2024": DatasetAlias(
         "materials-toolkits/core-mof-2024",
@@ -168,7 +200,7 @@ DATASETS: dict[str, DatasetAlias] = {
         "pore diameters, surface areas, void fraction, predicted stabilities",
         "CC BY 4.0",
         files=("asr", "fsr", "ion", "ncr"),
-        node="CoreMofVariant",
+        given_by="CoreMofVariant",
     ),
     "qm9": DatasetAlias(
         "materials-toolkits/qm9",
@@ -207,8 +239,8 @@ def resolve(name: str) -> tuple[str, str]:
 
     Raises:
         KeyError: If the dataset is unknown, or if the name is the one of a
-            file it was published in, "mp-20/train": the error names the node
-            which gives it back.
+            file it was published in, "mp-20/train": the error writes the
+            pipeline which gives it back.
 
     Examples:
         >>> resolve("mp-20")
@@ -223,8 +255,9 @@ def resolve(name: str) -> tuple[str, str]:
     alias = DATASETS[key]
     if file in alias.files:
         raise KeyError(
-            f'{key} is published as one file: "{file}" is given by the node '
-            f"{alias.node} of torchms.data.selection, see the page of the dataset"
+            f'{key} is published as one file: "{file}" is given by the pipeline '
+            f'{alias.pipeline(file)}.select("{key}"), see torchms.data.selection '
+            "and the page of the dataset"
         )
     if file not in ("", "all"):
         raise KeyError(f'{key} is published as one file, it has no "{file}"')
@@ -246,12 +279,16 @@ def dataset_url(name: str, revision: str = "main") -> str:
 def load_dataset(
     name: str,
     transform: Callable[[Structures], Structures] | None = None,
-    filter: (  # pylint: disable=redefined-builtin
-        Callable[[Structures], torch.Tensor] | None
-    ) = None,
     **kwargs: Any,
 ) -> HDF5Dataset:
     """Load a published dataset by its name, downloaded on the first call.
+
+    Not needed to train or to select: auto_loader("mp-20", ...) and
+    pipeline.select("mp-20") take the name. load_dataset is there to look at
+    a dataset (len(dataset), dataset[:4]) and to choose yourself what is
+    otherwise chosen for you: a revision or a token, a transform, your own
+    DataLoader. The dataset it gives is then given to auto_loader or
+    Node.select, which take it as it is.
 
     Every structure of the dataset: the published split of mp-20, the
     structures of lematerial without their duplicates or a variant of core-mof
@@ -262,9 +299,6 @@ def load_dataset(
     Args:
         name: Name of the dataset, see available_datasets.
         transform: Optional transform to apply to structures.
-        filter: Optional condition on the structures kept, a
-            torchms.data.filters.Filter for instance: the dataset is then a
-            subset of the one published.
         **kwargs: Forwarded to huggingface_hub.hf_hub_download (revision,
             token, cache_dir, ...).
 
@@ -272,6 +306,4 @@ def load_dataset(
         KeyError: If the dataset is unknown, see resolve.
     """
     repo_id, filename = resolve(name)
-    return HDF5Dataset.from_hub(
-        repo_id, filename, transform=transform, filter=filter, **kwargs
-    )
+    return HDF5Dataset.from_hub(repo_id, filename, transform=transform, **kwargs)

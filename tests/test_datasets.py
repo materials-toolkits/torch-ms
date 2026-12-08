@@ -53,31 +53,45 @@ def test_resolve(name, expected):
 
 
 @pytest.mark.parametrize(
-    "name,node",
+    "name,pipeline",
     [
-        ("mp-20/train", "StandardSplit"),
-        ("alex-mp-20/val", "StandardSplit"),
-        ("lematerial/unique", "Unique"),
-        ("oqmd/unique", "Unique"),
-        ("core-mof/fsr", "CoreMofVariant"),
-        ("core-mof-2024/ncr", "CoreMofVariant"),
+        (
+            "mp-20/train",
+            'StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))',
+        ),
+        ("alex-mp-20/val", 'StandardSplit(children=(Leaf("train"), Leaf("val")))'),
+        ("lematerial/unique", 'Keep(Unique(), children=(Leaf("unique"),))'),
+        ("oqmd/unique", 'Keep(Unique(), children=(Leaf("unique"),))'),
+        ("core-mof/fsr", 'Keep(CoreMofVariant("fsr"), children=(Leaf("fsr"),))'),
+        (
+            "core-mof-2024/ncr",
+            'Keep(CoreMofVariant("ncr"), children=(Leaf("ncr"),))',
+        ),
     ],
 )
-def test_a_published_file_names_its_node(name, node):
-    with pytest.raises(KeyError, match=f"given by the node {node}"):
+def test_a_published_file_writes_its_pipeline(name, pipeline):
+    key = name.partition("/")[0]
+    with pytest.raises(KeyError) as raised:
         resolve(name)
 
+    assert f'{pipeline}.select("{key}")' in str(raised.value)
 
-def test_the_nodes_and_files_of_the_registry():
-    import torchms.data.selection as selection  # pylint: disable=import-outside-toplevel
 
+def test_the_pipelines_of_the_registry_run():
+    # pylint: disable=import-outside-toplevel
+    import torchms.data as data
+    import torchms.data.selection as selection
+
+    names = {**vars(data), **vars(selection)}
     for alias in DATASETS.values():
-        # a node with its files, or neither
-        assert (len(alias.files) > 0) == (alias.node != "")
-        if alias.node != "":
-            assert hasattr(selection, alias.node)
-        if alias.node == "CoreMofVariant":
-            assert set(alias.files) <= set(selection.CoreMofVariant.VARIANTS)
+        # what gives the files back with its files, or neither
+        assert (len(alias.files) > 0) == (alias.given_by != "")
+        if alias.given_by == "CoreMofVariant":
+            assert set(alias.files) <= set(data.CoreMofVariant.VARIANTS)
+        for file in alias.files:
+            # the pipeline written in the error is one which can be built
+            node = eval(alias.pipeline(file), names)  # pylint: disable=eval-used
+            assert file in node.routes()
 
     assert DATASETS["mp-20"].files == ("train", "val", "test")
     assert DATASETS["alex-mp-20"].files == ("train", "val")

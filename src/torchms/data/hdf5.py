@@ -395,9 +395,6 @@ class HDF5Dataset(Dataset):
         repo_id: str,
         filename: str,
         transform: Callable[[Structures], Structures] | None = None,
-        filter: (  # pylint: disable=redefined-builtin
-            Callable[[Structures], torch.Tensor] | None
-        ) = None,
         **kwargs: Any,
     ) -> "HDF5Dataset":
         """Load a preprocessed dataset from a Hugging Face dataset repository.
@@ -408,7 +405,6 @@ class HDF5Dataset(Dataset):
             repo_id: Repository name, e.g. "user/dataset".
             filename: Path of the HDF5 file inside the repository.
             transform: Optional transform to apply to structures.
-            filter: Optional condition on the structures kept, see filter.
             **kwargs: Forwarded to huggingface_hub.hf_hub_download
                 (revision, token, cache_dir, ...).
         """
@@ -423,12 +419,7 @@ class HDF5Dataset(Dataset):
         hdf5_file = hub.hf_hub_download(
             repo_id, filename, repo_type="dataset", **kwargs
         )
-        dataset = cls(hdf5_file, transform=transform)
-
-        if filter is not None:
-            dataset = dataset.filter(filter)
-
-        return dataset
+        return cls(hdf5_file, transform=transform)
 
     @classmethod
     def get_tensor_type(cls, annotated_type: str) -> Union[torch.dtype, None]:

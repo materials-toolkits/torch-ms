@@ -8,7 +8,7 @@
 
 ::: torchms.data.datasets
 
-## Filters
+## Conditions: Filter, Unique, CoreMofVariant
 
 ::: torchms.data.filters
 
@@ -21,8 +21,6 @@
 ::: torchms.data.selection.split
 
 ::: torchms.data.selection.property
-
-::: torchms.data.selection.published
 
 ::: torchms.data.selection.selections
 

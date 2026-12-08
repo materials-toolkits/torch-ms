@@ -6,11 +6,14 @@ from dataclasses import replace
 
 import pytest
 import torch
+from helpers.loaders import Loaders
 
 from torchms.data import (
     HDF5Dataset,
     InMemoryDataset,
     LoaderConfig,
+    LoaderSet,
+    Source,
     Structures,
     auto_config,
     auto_loader,
@@ -258,17 +261,17 @@ class TestHardware:
 
 class TestSource:
     def test_path(self, hdf5):
-        loader = auto_loader(hdf5.hdf5_file, batch_size=4, device="cpu")
+        loader = Loaders.one(hdf5.hdf5_file, batch_size=4, device="cpu")
 
         assert len(loader.dataset) == N
 
     def test_datasets(self, hdf5):
         for source in (hdf5, InMemoryDataset.from_hdf5(hdf5)):
-            loader = auto_loader(source, batch_size=4, device="cpu")
+            loader = Loaders.one(source, batch_size=4, device="cpu")
             assert sum(len(batch.num_atoms) for batch in loader) == N
 
     def test_dataset_in_memory_stays_where_it_is(self, hdf5):
-        loader = auto_loader(
+        loader = Loaders.one(
             InMemoryDataset.from_hdf5(hdf5), batch_size=4, device="cpu"
         )
 
@@ -286,8 +289,8 @@ class TestSource:
         setattr(hub, "hf_hub_download", download)
         monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
 
-        loader = auto_loader("mp-20", batch_size=4, device="cpu", revision="v1")
-        again = auto_loader("MP_20", batch_size=4, device="cpu")
+        loader = Loaders.one(Source("mp-20", revision="v1"), batch_size=4, device="cpu")
+        again = Loaders.one("MP_20", batch_size=4, device="cpu")
 
         assert len(loader.dataset) == len(again.dataset) == N
         assert calls[0] == (
@@ -300,17 +303,17 @@ class TestSource:
 
     def test_unknown_name(self):
         with pytest.raises(KeyError, match="unknown dataset"):
-            auto_loader("not-a-dataset", batch_size=4, device="cpu")
+            Loaders.one("not-a-dataset", batch_size=4, device="cpu")
 
     def test_dataset_with_a_transform(self, hdf5):
         hdf5.transform = LatticeRotation()
 
         with pytest.raises(ValueError, match="augment"):
-            auto_loader(hdf5, batch_size=4, device="cpu")
+            Loaders.one(hdf5, batch_size=4, device="cpu")
 
     def test_batch_size(self, hdf5):
         with pytest.raises(ValueError, match="positive"):
-            auto_loader(hdf5, batch_size=0, device="cpu")
+            Loaders.one(hdf5, batch_size=0, device="cpu")
 
 
 def configs(device: str) -> list[LoaderConfig]:
@@ -345,7 +348,7 @@ def config(request) -> LoaderConfig:
 @pytest.mark.timeout(120)
 class TestLoader:
     def test_every_structure_once_with_its_graph(self, hdf5, structures, config):
-        loader = auto_loader(hdf5, batch_size=4, transform=chain(), config=config)
+        loader = Loaders.one(hdf5, batch_size=4, transform=chain(), config=config)
         batches = list(loader)
 
         assert len(batches) == len(loader) == 6
@@ -368,21 +371,21 @@ class TestLoader:
             )
 
     def test_without_transform(self, hdf5, config):
-        loader = auto_loader(hdf5, batch_size=4, config=config)
+        loader = Loaders.one(hdf5, batch_size=4, config=config)
 
         energy = torch.cat([batch.total_energy for batch in loader])
         assert energy.tolist() == list(range(N))
         assert all(batch.graph is None for batch in loader)
 
     def test_drop_last(self, hdf5, config):
-        loader = auto_loader(hdf5, batch_size=4, config=config, drop_last=True)
+        loader = Loaders.one(hdf5, batch_size=4, config=config, drop_last=True)
 
         assert len(loader) == 5
         assert [len(batch.num_atoms) for batch in loader] == [4] * 5
 
     def test_shuffle(self, hdf5, config):
         generator = torch.Generator().manual_seed(0)
-        loader = auto_loader(
+        loader = Loaders.one(
             hdf5, batch_size=4, config=config, shuffle=True, generator=generator
         )
 
@@ -396,7 +399,7 @@ class TestLoader:
     def test_same_seed_same_order(self, hdf5, config):
         orders = []
         for _ in range(2):
-            loader = auto_loader(
+            loader = Loaders.one(
                 hdf5,
                 batch_size=4,
                 config=config,
@@ -408,7 +411,7 @@ class TestLoader:
         assert orders[0] == orders[1]
 
     def test_augmentations_before_the_graphs(self, hdf5, structures, config):
-        loader = auto_loader(
+        loader = Loaders.one(
             hdf5,
             batch_size=4,
             config=config,
@@ -430,7 +433,7 @@ class TestLoader:
         )
 
     def test_where_the_dataset_is(self, hdf5, config):
-        loader = auto_loader(hdf5, batch_size=4, config=config)
+        loader = Loaders.one(hdf5, batch_size=4, config=config)
 
         if config.storage == "file":
             assert isinstance(loader.dataset, HDF5Dataset)
@@ -442,7 +445,7 @@ class TestLoader:
 
 class TestConfig:
     def test_detected_without_gpu(self, hdf5):
-        loader = auto_loader(hdf5, batch_size=4, transform=chain(), device="cpu")
+        loader = Loaders.one(hdf5, batch_size=4, transform=chain(), device="cpu")
 
         assert loader.config.device == torch.device("cpu")
         assert loader.config.graphs_on == "workers"
@@ -451,10 +454,10 @@ class TestConfig:
         assert sum(len(batch.num_atoms) for batch in loader) == N
 
     def test_config_of_another_loader(self, hdf5):
-        loader = auto_loader(hdf5, batch_size=4, transform=chain(), device="cpu")
+        loader = Loaders.one(hdf5, batch_size=4, transform=chain(), device="cpu")
         config = replace(loader.config, storage="file", num_workers=0)
 
-        again = auto_loader(hdf5, batch_size=4, transform=chain(), config=config)
+        again = Loaders.one(hdf5, batch_size=4, transform=chain(), config=config)
 
         assert again.config.storage == "file"
         assert isinstance(again.dataset, HDF5Dataset)
@@ -464,13 +467,13 @@ class TestConfig:
         config = LoaderConfig(torch.device("cpu"), "ram", 4, 6, 0, "device")
 
         with pytest.raises(ValueError, match="multiple"):
-            auto_loader(hdf5, batch_size=4, config=config)
+            Loaders.one(hdf5, batch_size=4, config=config)
 
     def test_dataset_in_memory_has_no_file(self, hdf5):
         config = LoaderConfig(torch.device("cpu"), "file", 4, 4, 0, "workers")
 
         with pytest.raises(ValueError, match="no file"):
-            auto_loader(InMemoryDataset.from_hdf5(hdf5), batch_size=4, config=config)
+            Loaders.one(InMemoryDataset.from_hdf5(hdf5), batch_size=4, config=config)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="no GPU")
@@ -507,7 +510,7 @@ class TestProbe:
         assert len(lines) == 2
 
     def test_detected_with_a_gpu(self, hdf5):
-        loader = auto_loader(hdf5, batch_size=4, transform=chain(), shuffle=True)
+        loader = Loaders.one(hdf5, batch_size=4, transform=chain(), shuffle=True)
         config = loader.config
 
         assert config.device.type == "cuda"
@@ -522,7 +525,7 @@ class TestProbe:
         assert all(batch.graph.device().type == "cuda" for batch in batches)
 
     def test_without_probe(self, hdf5):
-        loader = auto_loader(hdf5, batch_size=4, transform=chain(), probe=False)
+        loader = Loaders.one(hdf5, batch_size=4, transform=chain(), probe=False)
 
         assert not any("structures/s" in reason for reason in loader.config.reasons)
         assert sum(len(batch.num_atoms) for batch in loader) == N
@@ -551,11 +554,13 @@ class TestSeveralSources:
 
     def test_crystals_and_molecules(self, hdf5, molecules):
         loader = auto_loader(
-            [hdf5.hdf5_file, molecules],
-            batch_size=6,
-            transform=AddRadiusGraph(3.0),
-            shuffle=True,
-            generator=torch.Generator().manual_seed(0),
+            [hdf5.hdf5_file, Source(molecules, name="molecules")],
+            LoaderSet(
+                6,
+                transform=AddRadiusGraph(3.0),
+                shuffle=True,
+                generator=torch.Generator().manual_seed(0),
+            ),
             device="cpu",
         )
 
@@ -579,10 +584,14 @@ class TestSeveralSources:
 
     def test_empty_list(self):
         with pytest.raises(ValueError, match="at least one"):
-            auto_loader([], batch_size=4, device="cpu")
+            auto_loader([], LoaderSet(4), device="cpu")
 
     def test_datasets_too_large_for_memory(self, hdf5, monkeypatch):
         monkeypatch.setattr(auto, "RAM_SHARE", 0.0)
 
         with pytest.raises(ValueError, match="do not fit"):
-            auto_loader([hdf5, hdf5], batch_size=4, device="cpu")
+            auto_loader(
+                [Source(hdf5, name="a"), Source(hdf5, name="b")],
+                LoaderSet(4),
+                device="cpu",
+            )
