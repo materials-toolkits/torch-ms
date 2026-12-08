@@ -331,6 +331,7 @@ loader = auto_loader(
 for structures in loader:
     crystal = structures.pbc.all(dim=1)       # (128,): False for the molecules
     structures.properties["homo"]             # NaN for the crystals
+    structures.source                         # (128,): 0 for mp-20/train, 1 for qm9
 ```
 
 - A source is a name with its split, a file, or a dataset: the part of a split for instance.
@@ -338,6 +339,10 @@ for structures in loader:
   source which is not filtered).
 - A batch has the properties of all the datasets, `NaN` for the structures of a dataset
   without them.
+- `structures.source` gives the source of each structure, its position in the list, and
+  `loader.dataset.sources` their names, as given: `("mp-20/train", "qm9")`. A loss can route
+  each structure to the head of its dataset, or take a label from some sources only:
+  energies of different functionals are not compared.
 - The graph of a molecule has no periodic image: its `edge_shift` is zero. See
   [Periodicity](../design/periodicity.md).
 - The datasets are held in memory together: `auto_loader` raises an error if they do not fit.
@@ -388,3 +393,8 @@ mixed = mix([crystals, molecules], [64, 64], epoch="shortest")
 for structures in mixed.batches(128, shuffle=True):
     ...
 ```
+
+The source of a structure is kept there too: `structures.source` is the position of its
+dataset, and `together.sources` their names, the paths of their files unless
+`from_hdf5(..., name="mp-20")` names them. A dataset already combined keeps its sources when
+it is combined again: they come after the ones of the datasets before it.

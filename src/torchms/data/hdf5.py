@@ -488,7 +488,9 @@ class HDF5Dataset(Dataset):
 
         datasets = {}
         for field in dataclasses.fields(Structures):
-            if field.name.startswith("_"):
+            # the source is the place of a dataset among the ones combined,
+            # not a field of its file
+            if field.name.startswith("_") or field.name == "source":
                 continue
 
             dtype = cls.get_tensor_type(str(field.type))

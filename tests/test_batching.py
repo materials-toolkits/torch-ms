@@ -1,3 +1,5 @@
+import dataclasses
+
 import pytest
 import torch
 import numpy as np
@@ -5,6 +7,8 @@ from unittest.mock import patch
 
 from torchms.data import Structures
 from torchms.data.batching import InvalidStructure
+from torchms.graph.geometry import centered_supercell
+from torchms.graph.transforms import AddRadiusGraph
 
 
 @pytest.fixture
@@ -321,7 +325,7 @@ class TestStructuresDevice:
 
         assert moved is not struct
         assert moved.device() == torch.device("meta")
-        assert len(self.tensors(moved)) == 11
+        assert len(self.tensors(moved)) == 12
         for name, tensor in self.tensors(moved).items():
             original = getattr(struct, name)
             assert tensor.device == torch.device("meta"), name
@@ -641,3 +645,63 @@ class TestFormationEnergy:
         separated = Structures.separate(batched)
         assert torch.equal(separated[0].formation_energy_per_atom, torch.tensor([-1.5]))
         assert torch.equal(separated[1].formation_energy_per_atom, torch.tensor([0.25]))
+
+
+class TestStructuresSource:
+    """The dataset each structure comes from, carried by every operation."""
+
+    @staticmethod
+    def sourced() -> Structures:
+        batch = Structures.collate(
+            [Structures.diamond(), Structures.water(), Structures.zincblende()]
+        )
+        return dataclasses.replace(batch, source=torch.tensor([2, 0, 1]))
+
+    def test_zero_by_default(self):
+        structures = Structures.collate([Structures.diamond(), Structures.water()])
+
+        assert structures.source.tolist() == [0, 0]
+        assert structures.source.dtype == torch.int64
+
+    def test_carried(self):
+        structures = self.sourced()
+
+        assert Structures.collate([structures, structures]).source.tolist() == [
+            2,
+            0,
+            1,
+            2,
+            0,
+            1,
+        ]
+        assert structures.select(torch.tensor([2, 2, 0])).source.tolist() == [1, 1, 2]
+        assert [part.source.tolist() for part in structures.split(2)] == [[2, 0], [1]]
+        assert [s.source.tolist() for s in Structures.separate(structures)] == [
+            [2],
+            [0],
+            [1],
+        ]
+        assert structures.to("meta").source.device == torch.device("meta")
+
+    def test_kept_by_a_supercell_and_a_graph(self):
+        structures = self.sourced()
+
+        supercell, _ = centered_supercell(structures, 2.0)
+        assert supercell.source.tolist() == [2, 0, 1]
+
+        with_graph = AddRadiusGraph(2.0)(structures)
+        assert with_graph.split(1)[0].source.tolist() == [2]
+
+    def test_cast_and_checked(self):
+        fields = {
+            "lattice": torch.eye(3)[None],
+            "x": torch.zeros(1, 3),
+            "z": torch.tensor([6]),
+        }
+
+        assert Structures(**fields, source=[3]).source.dtype == torch.int64
+
+        with pytest.raises(InvalidStructure, match="source"):
+            Structures(**fields, source=[-1])
+        with pytest.raises(InvalidStructure, match="source"):
+            Structures(**fields, source=[0, 1])

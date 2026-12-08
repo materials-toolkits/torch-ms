@@ -1,6 +1,7 @@
 """Dataset of structures held in memory, on the CPU or on a GPU."""
 
 import copy
+import dataclasses
 import math
 import os
 from collections.abc import Callable, Iterator, Sequence
@@ -35,6 +36,9 @@ class InMemoryDataset(Dataset):
         structures: All the structures of the dataset, as one batch without
             graph. They are used as they are, on their device.
         transform: Optional transform applied to each batch of structures.
+        sources: Name of each dataset the structures come from, by the value
+            of Structures.source. Their position by default, "0" for a
+            dataset alone. See concat.
 
     Examples:
         >>> structures = [Structures.diamond(), Structures.zincblende()] * 2
@@ -50,12 +54,25 @@ class InMemoryDataset(Dataset):
         self,
         structures: Structures,
         transform: Callable[[Structures], Structures] | None = None,
+        sources: Sequence[str] | None = None,
     ):
         if structures.without_graphs() is not structures:
             raise ValueError("the structures of a dataset have no graph")
 
+        # an empty dataset, which a filter can leave, is one source too
+        num_sources = int(structures.source.max()) + 1 if len(structures.source) else 1
+        if sources is None:
+            sources = [str(source) for source in range(num_sources)]
+
+        if len(sources) < num_sources:
+            raise ValueError(
+                f"the structures come from {num_sources} datasets, which must "
+                f"have a name each: {list(sources)}"
+            )
+
         self.structures = structures
         self.transform = transform
+        self.sources = tuple(sources)
 
     @classmethod
     def from_hdf5(
@@ -63,6 +80,7 @@ class InMemoryDataset(Dataset):
         hdf5_file: str | os.PathLike | HDF5Dataset,
         device: torch.device | str = "cpu",
         transform: Callable[[Structures], Structures] | None = None,
+        name: str | None = None,
     ) -> "InMemoryDataset":
         """Read a whole HDF5 file in memory.
 
@@ -71,15 +89,19 @@ class InMemoryDataset(Dataset):
                 a subset of a file, its structures only are read.
             device: Device of the structures, "cuda" for instance.
             transform: Optional transform applied to each batch of structures.
+            name: Name of the dataset, its source, see sources. The path of
+                the file by default.
         """
         if isinstance(hdf5_file, HDF5Dataset):
             dataset = hdf5_file.with_transform(None)
         else:
             dataset = HDF5Dataset(hdf5_file)
 
+        sources = [dataset.hdf5_file if name is None else name]
+
         if dataset.indices is not None:
             # some of the structures of the file only
-            return cls(dataset[:].to(device), transform=transform)
+            return cls(dataset[:].to(device), transform, sources)
 
         # each array of the file is read whole, which is much faster than
         # reading the structures by their indices
@@ -91,7 +113,7 @@ class InMemoryDataset(Dataset):
 
         if not torch.equal(read("ptr"), ptr[:-1]):
             # atoms which are not stored in the order of the structures
-            return cls(dataset[:].to(device), transform=transform)
+            return cls(dataset[:].to(device), transform, sources)
 
         structures = Structures(
             lattice=read("lattice"),
@@ -110,7 +132,7 @@ class InMemoryDataset(Dataset):
             },
         )
 
-        return cls(structures.to(device), transform=transform)
+        return cls(structures.to(device), transform, sources)
 
     @classmethod
     def concat(
@@ -123,6 +145,11 @@ class InMemoryDataset(Dataset):
         The datasets can hold crystals, molecules, or both: shuffled batches
         of the result mix them. It has every property of the datasets, NaN for
         the structures of a dataset without this property.
+
+        Each structure keeps where it comes from: Structures.source is the
+        position of its dataset, and sources their names. The sources of a
+        dataset already combined are kept, after the ones of the datasets
+        before it.
 
         Args:
             datasets: Datasets on the same device. Their transforms are not
@@ -138,13 +165,24 @@ class InMemoryDataset(Dataset):
             >>> dataset = InMemoryDataset.concat([crystals, molecules])
             >>> len(dataset), dataset[[4, 0]].pbc.all(dim=1)
             (5, tensor([False,  True]))
+            >>> dataset.structures.source, dataset.sources
+            (tensor([0, 0, 0, 1, 1]), ('0', '0'))
         """
         if len(datasets) == 0:
             raise ValueError("there must be at least one dataset")
 
-        structures = Structures.collate([dataset.structures for dataset in datasets])
+        parts = []
+        offset = 0
+        for dataset in datasets:
+            # the sources of each dataset after the ones of the datasets before
+            source = dataset.structures.source + offset
+            parts.append(dataclasses.replace(dataset.structures, source=source))
+            offset += len(dataset.sources)
 
-        return cls(structures, transform=transform)
+        structures = Structures.collate(parts)
+        sources = [name for dataset in datasets for name in dataset.sources]
+
+        return cls(structures, transform, sources)
 
     def device(self) -> torch.device:
         """Device of the structures, and of the batches."""
@@ -187,7 +225,9 @@ class InMemoryDataset(Dataset):
         index = index.flatten()
         index = torch.where(index < 0, index + len(self), index)
 
-        return InMemoryDataset(self.structures.select(index), self.transform)
+        return InMemoryDataset(
+            self.structures.select(index), self.transform, self.sources
+        )
 
     def filter(
         self,
@@ -335,8 +375,9 @@ class MixedDataset(InMemoryDataset):
         counts: Sequence[int],
         epoch: Epoch = "shortest",
         transform: Callable[[Structures], Structures] | None = None,
+        sources: Sequence[str] | None = None,
     ):
-        super().__init__(structures, transform)
+        super().__init__(structures, transform, sources)
 
         self.sizes = tuple(int(size) for size in sizes)
         self.counts = tuple(int(count) for count in counts)
@@ -372,7 +413,9 @@ class MixedDataset(InMemoryDataset):
 
     def subset(self, indices: Indices) -> InMemoryDataset:
         """Dataset of some of the structures, which is not mixed any more."""
-        return InMemoryDataset(self.structures, self.transform).subset(indices)
+        plain = InMemoryDataset(self.structures, self.transform, self.sources)
+
+        return plain.subset(indices)
 
     def order(
         self, shuffle: bool = False, generator: torch.Generator | None = None
@@ -484,4 +527,6 @@ def mix(
     together = InMemoryDataset.concat(datasets)
     sizes = [len(dataset) for dataset in datasets]
 
-    return MixedDataset(together.structures, sizes, counts, epoch, transform)
+    return MixedDataset(
+        together.structures, sizes, counts, epoch, transform, together.sources
+    )

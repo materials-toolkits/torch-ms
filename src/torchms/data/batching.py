@@ -52,6 +52,9 @@ class Structures:  # pylint: disable=too-many-instance-attributes
         pbc: Whether each structure is periodic along each of its lattice
             vectors, with shape (n_struct, 3). All True for a crystal, the
             default, all False for a molecule.
+        source: Index of the dataset each structure comes from, with shape
+            (n_struct,): its position in the datasets combined, see
+            InMemoryDataset.concat. 0 by default, for a dataset alone.
         properties: Other properties per structure, by name, each one with
             shape (n_struct,). NaN for a structure without value. Empty by
             default.
@@ -110,6 +113,7 @@ class Structures:  # pylint: disable=too-many-instance-attributes
     band_gap: Float[torch.Tensor, "n_struct"]
     formation_energy_per_atom: Float[torch.Tensor, "n_struct"]
     pbc: Bool[torch.Tensor, "n_struct 3"]
+    source: Int[torch.Tensor, "n_struct"]
     properties: dict[str, Float[torch.Tensor, "n_struct"]]
     graph: Graph | None
     line_graph: EdgeTuples | None
@@ -136,6 +140,7 @@ class Structures:  # pylint: disable=too-many-instance-attributes
         quadruplets: EdgeTuples | None = None,
         bonds: EdgeTuples | None = None,
         pbc: TensorLike | None = None,
+        source: TensorLike | None = None,
         properties: Mapping[str, TensorLike] | None = None,
         _validate: bool = False,
     ):
@@ -184,6 +189,11 @@ class Structures:  # pylint: disable=too-many-instance-attributes
             self.pbc = torch.ones((n_struct, 3), dtype=torch.bool, device=device)
         else:
             self.pbc = self.as_tensor("pbc", pbc, torch.bool)
+
+        if source is None:
+            self.source = torch.zeros(n_struct, dtype=torch.int64, device=device)
+        else:
+            self.source = self.as_tensor("source", source, torch.int64)
 
         self.properties = {
             name: self.as_tensor(name, values, torch.float32)
@@ -291,6 +301,10 @@ class Structures:  # pylint: disable=too-many-instance-attributes
         )
 
         self.to_tensor("pbc", dtype=torch.bool, shape=(n_struct, 3), device=device)
+
+        self.to_tensor("source", dtype=torch.int64, shape=(n_struct,), device=device)
+        if (self.source < 0).any():
+            raise InvalidStructure('the field "source" must be positive or zero')
 
         for name, values in self.properties.items():
             if values.shape != (n_struct,):
@@ -709,6 +723,7 @@ class Structures:  # pylint: disable=too-many-instance-attributes
             band_gap=band_gap,
             formation_energy_per_atom=formation_energy_per_atom,
             pbc=pbc,
+            source=torch.cat([s.source for s in structures]),
             properties=properties,
             _validate=True,
         )
@@ -778,6 +793,7 @@ class Structures:  # pylint: disable=too-many-instance-attributes
                     i : i + 1
                 ],
                 pbc=structures.pbc[i : i + 1],
+                source=structures.source[i : i + 1],
                 properties={
                     name: values[i : i + 1]
                     for name, values in structures.properties.items()
@@ -856,6 +872,7 @@ class Structures:  # pylint: disable=too-many-instance-attributes
             band_gap=self.band_gap[index],
             formation_energy_per_atom=self.formation_energy_per_atom[index],
             pbc=self.pbc[index],
+            source=self.source[index],
             properties={
                 name: values[index] for name, values in self.properties.items()
             },
@@ -926,6 +943,7 @@ class Structures:  # pylint: disable=too-many-instance-attributes
                 band_gap=self.band_gap[i:j],
                 formation_energy_per_atom=self.formation_energy_per_atom[i:j],
                 pbc=self.pbc[i:j],
+                source=self.source[i:j],
                 properties={
                     name: values[i:j] for name, values in self.properties.items()
                 },

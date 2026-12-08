@@ -273,3 +273,101 @@ class TestAutoLoader:
         monkeypatch.setattr(auto, "RAM_SHARE", 0.0)
         with pytest.raises(ValueError, match="do not fit"):
             auto_loader(files, batch_size=8, counts=[2, 6], device="cpu")
+
+
+class TestSources:
+    """Each structure keeps the dataset it comes from, by position and by name."""
+
+    def test_concat(self, crystals, molecules):
+        together = InMemoryDataset.concat([crystals, molecules])
+
+        assert together.structures.source.tolist() == [0] * 10 + [1] * 47
+        assert together.sources == ("0", "0")
+
+        named = InMemoryDataset(crystals.structures, sources=["crystals"])
+        assert InMemoryDataset.concat([named, molecules]).sources == ("crystals", "0")
+
+    def test_a_combined_dataset_combined_again(self, crystals, molecules):
+        first = InMemoryDataset.concat(
+            [
+                InMemoryDataset(crystals.structures, sources=["a"]),
+                InMemoryDataset(molecules.structures, sources=["b"]),
+            ]
+        )
+        again = InMemoryDataset.concat(
+            [InMemoryDataset(crystals.structures, sources=["c"]), first]
+        )
+
+        # the sources of the combined dataset come after the ones before it
+        assert again.sources == ("c", "a", "b")
+        assert again.structures.source.tolist() == [0] * 10 + [1] * 10 + [2] * 47
+
+    def test_kept_by_subset_filter_and_to(self, crystals, molecules):
+        named = [
+            InMemoryDataset(crystals.structures, sources=["crystals"]),
+            InMemoryDataset(molecules.structures, sources=["molecules"]),
+        ]
+        together = InMemoryDataset.concat(named)
+
+        subset = together.subset([12, 3])
+        assert subset.sources == ("crystals", "molecules")
+        assert subset.structures.source.tolist() == [1, 0]
+
+        kept = together.filter(lambda structures: ~structures.pbc.all(dim=1))
+        assert kept.sources == together.sources
+        assert set(kept.structures.source.tolist()) == {1}
+
+        assert together.to("cpu").sources == together.sources
+
+    def test_mix(self, crystals, molecules):
+        named = [
+            InMemoryDataset(crystals.structures, sources=["crystals"]),
+            InMemoryDataset(molecules.structures, sources=["molecules"]),
+        ]
+        mixed = mix(named, [2, 3])
+
+        assert mixed.sources == ("crystals", "molecules")
+        for batch in mixed.batches(5, shuffle=True):
+            assert batch.source.tolist() == [0, 0, 1, 1, 1]
+
+        assert mixed.subset([0]).sources == mixed.sources
+
+    def test_a_name_per_source(self, crystals, molecules):
+        together = InMemoryDataset.concat([crystals, molecules])
+
+        with pytest.raises(ValueError, match="2 datasets, which must have a name"):
+            InMemoryDataset(together.structures, sources=["one"])
+
+    def test_the_source_is_not_written_to_a_file(self, tmp_path, crystals, molecules):
+        file = tmp_path / "together.hdf5"
+        HDF5Dataset.from_structures(
+            file, InMemoryDataset.concat([crystals, molecules]).structures
+        )
+
+        # a file is one source
+        assert "source" not in HDF5Dataset(file).data_file
+        assert set(HDF5Dataset(file)[:].source.tolist()) == {0}
+        assert InMemoryDataset.from_hdf5(file).sources == (str(file),)
+        assert InMemoryDataset.from_hdf5(file, name="mp-20").sources == ("mp-20",)
+
+    def test_auto_loader(self, tmp_path, crystals, molecules):
+        files = []
+        for name, dataset in (("crystals", crystals), ("molecules", molecules)):
+            files.append(str(tmp_path / f"{name}.hdf5"))
+            HDF5Dataset.from_structures(files[-1], dataset.structures)
+
+        config = LoaderConfig(torch.device("cpu"), "ram", 8, 8, 0, "device", [])
+        loader = auto_loader(
+            [files[0], HDF5Dataset(files[1])],
+            batch_size=8,
+            counts=[2, 6],
+            device="cpu",
+            config=config,
+        )
+
+        # named as given: the path given, the file of a dataset
+        assert loader.dataset.sources == (files[0], files[1])
+        for batch in loader:
+            assert batch.source.tolist() == [0, 0] + [1] * 6
+            crystal = batch.pbc.all(dim=1)
+            assert torch.equal(batch.source == 0, crystal)

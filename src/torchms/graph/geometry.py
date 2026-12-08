@@ -106,6 +106,7 @@ def centered_supercell(
         z=structures.z[atom_index],
         num_atoms=num_per_struct,
         pbc=structures.pbc,
+        source=structures.source,
     )
     return supercell, atom_index
 

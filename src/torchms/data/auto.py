@@ -558,6 +558,12 @@ def resolve_sources(
         epoch: When an epoch of sources mixed with counts ends, see mix.
         **hub: Forwarded to huggingface_hub.hf_hub_download.
 
+    Returns:
+        The dataset of the sources. Structures.source of a structure is the
+        position of its source, and the dataset's sources their names: a
+        published dataset or a file as it is given, a dataset read from a
+        file the path of its file, the names of a dataset in memory.
+
     Raises:
         ValueError: If there is no source, if the datasets do not fit
             together in memory, if there is not one filter or one count per
@@ -603,11 +609,16 @@ def resolve_sources(
     device = hardware.device if storage == "gpu" else torch.device("cpu")
     in_memory = [
         (
-            InMemoryDataset.from_hdf5(dataset, device)
+            # a source named as it is given: "mp-20/train", a path
+            InMemoryDataset.from_hdf5(
+                dataset,
+                device,
+                name=None if isinstance(source, HDF5Dataset) else os.fspath(source),
+            )
             if isinstance(dataset, HDF5Dataset)
             else dataset.to(device)
         )
-        for dataset in datasets
+        for source, dataset in zip(sources, datasets)
     ]
 
     if counts is not None:
@@ -898,6 +909,9 @@ def auto_loader(  # pylint: disable=too-many-arguments
             every batch: [64, 64] for two sources and batches of 128. They
             must sum to batch_size. A small dataset is then not drowned by a
             large one. In a batch, the structures are grouped by source.
+            With or without counts, Structures.source of a batch says the
+            source of each structure, its position in the list, and
+            loader.dataset.sources their names.
         epoch: When an epoch ends with counts. "shortest": when a source
             cannot fill its share of a batch, no structure is given twice.
             "longest": when every structure has been given, the smaller
