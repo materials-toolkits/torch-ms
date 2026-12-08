@@ -60,13 +60,10 @@ def test_resolve(name, expected):
             'StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))',
         ),
         ("alex-mp-20/val", 'StandardSplit(children=(Leaf("train"), Leaf("val")))'),
-        ("lematerial/unique", 'Keep(Unique(), children=(Leaf("unique"),))'),
-        ("oqmd/unique", 'Keep(Unique(), children=(Leaf("unique"),))'),
-        ("core-mof/fsr", 'Keep(CoreMofVariant("fsr"), children=(Leaf("fsr"),))'),
-        (
-            "core-mof-2024/ncr",
-            'Keep(CoreMofVariant("ncr"), children=(Leaf("ncr"),))',
-        ),
+        ("lematerial/unique", 'Unique(children=(Leaf("unique"),))'),
+        ("oqmd/unique", 'Unique(children=(Leaf("unique"),))'),
+        ("core-mof/fsr", 'CoreMofVariant("fsr", children=(Leaf("fsr"),))'),
+        ("core-mof-2024/ncr", 'CoreMofVariant("ncr", children=(Leaf("ncr"),))'),
     ],
 )
 def test_a_published_file_writes_its_pipeline(name, pipeline):
@@ -87,7 +84,7 @@ def test_the_pipelines_of_the_registry_run():
         # what gives the files back with its files, or neither
         assert (len(alias.files) > 0) == (alias.given_by != "")
         if alias.given_by == "CoreMofVariant":
-            assert set(alias.files) <= set(data.CoreMofVariant.VARIANTS)
+            assert set(alias.files) <= set(selection.CoreMofVariant.VARIANTS)
         for file in alias.files:
             # the pipeline written in the error is one which can be built
             node = eval(alias.pipeline(file), names)  # pylint: disable=eval-used

@@ -8,7 +8,7 @@
 
 ::: torchms.data.datasets
 
-## Conditions: Filter, Unique, CoreMofVariant
+## Conditions: Filter
 
 ::: torchms.data.filters
 

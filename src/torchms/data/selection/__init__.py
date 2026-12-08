@@ -5,11 +5,11 @@ in ascending order. A pipeline makes several named selections in one call,
 from a published dataset by its name, a file or a dataset, and keeps them.
 
 ```python
-from torchms.data import Filter, LoaderSet, Source, Unique, auto_loader
-from torchms.data.selection import Keep, Leaf, Split
+from torchms.data import Filter, LoaderSet, Source, auto_loader
+from torchms.data.selection import Keep, Leaf, Split, Unique
 
 pipeline = Keep(Filter(max_atoms=64), children=(
-    Keep(Unique(), children=(
+    Unique(children=(
         Split((0.8, 0.1, 0.1), children=(Leaf("train"), Leaf("val"), Leaf("test"))),
     )),
 ))
@@ -19,8 +19,11 @@ selections = pipeline.select("lematerial")
 selections["train"]         # indices of structures of the dataset
 selections.subset("train")  # the part of the dataset, named "train"
 train, val = auto_loader(    # the parts "<source>/<selection>"
-    Source("mp-20", pipeline),
-    [LoaderSet(128, parts=["mp-20/train"]), LoaderSet(512, parts=["mp-20/val"])],
+    Source("lematerial", pipeline),
+    [
+        LoaderSet(128, parts=["lematerial/train"]),
+        LoaderSet(512, parts=["lematerial/val"]),
+    ],
 )
 ```
 
@@ -39,16 +42,15 @@ The nodes are:
   without reading it: training, validation and test sets for instance;
 * ByProperty: each structure to the child of the value of one of its
   properties;
-* StandardSplit: the published split of a dataset (see "Published files"
-  below);
+* StandardSplit, Unique, CoreMofVariant: the published files of a dataset
+  (see "Published files" below);
 * Leaf: no child, names the selection given to it, which Node.select returns.
 
 Conditions and nodes: what Keep keeps is a condition, a frozen dataclass
 called on the structures of a batch which gives the mask of the structures
-kept: Filter, Unique and CoreMofVariant of torchms.data, or one of your own
-(see torchms.data.filters). A condition is written once and is given to Keep
-and to dataset.filter alike. A node of another kind, which gives parts to
-several children, is a subclass of Node with its own assign.
+kept: Filter of torchms.data, or one of your own (see torchms.data.filters).
+A node of another kind, which gives parts to several children, is a subclass
+of Node with its own assign.
 
 Published files: every published dataset is one file. What was published as
 several files is a property of its structures, which a node gives back:
@@ -56,8 +58,8 @@ several files is a property of its structures, which a node gives back:
 | Datasets | Property | Node |
 |---|---|---|
 | perov-5, carbon-24, mp-20, mpts-52, alex-mp-20 | split | StandardSplit(...) |
-| lematerial, oqmd | unique | Keep(Unique()) |
-| core-mof, core-mof-2024 | variant | Keep(CoreMofVariant("fsr")) |
+| lematerial, oqmd | unique | Unique() |
+| core-mof, core-mof-2024 | variant | CoreMofVariant("fsr") |
 
 The published split of mp-20, after the same filter for every part:
 
@@ -119,18 +121,24 @@ The modules of the package:
 
 * node: Node, the base of the nodes, with Leaf, Branch and Keep;
 * split: Split;
-* property: ByProperty and StandardSplit;
+* property: ByProperty, and StandardSplit, Unique and CoreMofVariant;
 * selections: Selection and Selections, the selections and their file.
 """
 
 from torchms.data.selection.node import Branch, Keep, Leaf, Node
-from torchms.data.selection.property import ByProperty, StandardSplit
+from torchms.data.selection.property import (
+    ByProperty,
+    CoreMofVariant,
+    StandardSplit,
+    Unique,
+)
 from torchms.data.selection.selections import Selection, Selections
 from torchms.data.selection.split import Split
 
 __all__ = [
     "Branch",
     "ByProperty",
+    "CoreMofVariant",
     "Keep",
     "Leaf",
     "Node",
@@ -138,4 +146,5 @@ __all__ = [
     "Selections",
     "Split",
     "StandardSplit",
+    "Unique",
 ]

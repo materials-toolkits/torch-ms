@@ -11,11 +11,11 @@ materials-toolkits/<name>:
 | mpts-52 | train, val, test: StandardSplit |
 | alex-mp-20 | train, val: StandardSplit |
 | materials-project | |
-| oqmd | unique: Keep(Unique()) |
-| lematerial | unique: Keep(Unique()) |
+| oqmd | unique: Unique |
+| lematerial | unique: Unique |
 | qmof | |
-| core-mof | asr, fsr: Keep(CoreMofVariant(...)) |
-| core-mof-2024 | asr, fsr, ion, ncr: Keep(CoreMofVariant(...)) |
+| core-mof | asr, fsr: CoreMofVariant |
+| core-mof-2024 | asr, fsr, ion, ncr: CoreMofVariant |
 | qm9 | |
 | zinc250k | |
 
@@ -78,10 +78,9 @@ class DatasetAlias:
             gives back: in the order of the values of its property for
             StandardSplit and CoreMofVariant. Empty for a dataset published
             in one file.
-        given_by: What gives them back, reading the property: the node
-            "StandardSplit" of torchms.data.selection, or the condition
-            "Unique" or "CoreMofVariant" of torchms.data, kept by a Keep.
-            Empty for a dataset published in one file.
+        given_by: The node of torchms.data.selection which gives them back,
+            reading the property: "StandardSplit", "Unique" or
+            "CoreMofVariant". Empty for a dataset published in one file.
         FILE: The file of every dataset in its repository.
     """
 
@@ -98,7 +97,7 @@ class DatasetAlias:
 
         Examples:
             >>> DATASETS["core-mof"].pipeline("fsr")
-            'Keep(CoreMofVariant("fsr"), children=(Leaf("fsr"),))'
+            'CoreMofVariant("fsr", children=(Leaf("fsr"),))'
             >>> DATASETS["mp-20"].pipeline("val")
             'StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))'
         """
@@ -106,11 +105,10 @@ class DatasetAlias:
             leaves = ", ".join(f'Leaf("{name}")' for name in self.files)
             return f"StandardSplit(children=({leaves}))"
 
-        condition = (
-            "Unique()" if self.given_by == "Unique" else f'{self.given_by}("{file}")'
-        )
+        if self.given_by == "Unique":
+            return f'Unique(children=(Leaf("{file}"),))'
 
-        return f'Keep({condition}, children=(Leaf("{file}"),))'
+        return f'{self.given_by}("{file}", children=(Leaf("{file}"),))'
 
 
 _PARTS = ("train", "val", "test")

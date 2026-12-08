@@ -688,9 +688,8 @@ class Keep(Node):
     """Keep the structures which pass a condition: one child.
 
     The condition is a frozen dataclass called on the structures of a batch,
-    which gives the mask of the structures kept: Filter, Unique and
-    CoreMofVariant of torchms.data, or one of your own (see
-    torchms.data.filters). A dataclass, so that it says what it does: its
+    which gives the mask of the structures kept: Filter of torchms.data, or
+    one of your own (see torchms.data.filters). A dataclass, so that it says what it does: its
     repr names the selections and their file, see Node.routes, and it is
     written to YAML with its settings.
 
@@ -754,8 +753,8 @@ class Keep(Node):
         """Modules of the nodes and of the condition: its code is tracked too.
 
         Examples:
-            >>> from torchms.data import Unique
-            >>> sorted(Keep(Unique(), children=(Leaf("a"),)).modules())
+            >>> from torchms.data import Filter
+            >>> sorted(Keep(Filter(), children=(Leaf("a"),)).modules())
             ['torchms.data.filters', 'torchms.data.selection.node']
         """
         return super().modules() | {type(self.condition).__module__}

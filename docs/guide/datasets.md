@@ -6,14 +6,14 @@ file is downloaded on the first call and cached by `huggingface_hub`.
 From a name to the batches of a training, in the order of this page:
 
 ```{.python notest}
-from torchms.data import Filter, LoaderSet, Source, Unique, auto_loader
-from torchms.data.selection import Keep, Leaf, Split
+from torchms.data import Filter, LoaderSet, Source, auto_loader
+from torchms.data.selection import Keep, Leaf, Split, Unique
 from torchms.graph.transforms import AddRadiusGraph
 
 # 1. a pipeline of selections: without the failed calculations, one structure per group of
 #    duplicates, then split at random
 pipeline = Keep(Filter(maximum={"total_energy": 0.0}), children=(
-    Keep(Unique(), children=(
+    Unique(children=(
         Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test"))),
     )),
 ))
@@ -44,7 +44,7 @@ A name is all a dataset needs: `auto_loader` gives its batches, a pipeline selec
 | Choose a dataset | its name, `"mp-20"` | [Names](#names) |
 | The batches of a dataset | `auto_loader("mp-20", LoaderSet(128))` | [Training: `auto_loader`](#training-auto_loader) |
 | Some structures, a training, a validation and a test set | a pipeline: `Keep`, `Split`, then `.select("mp-20")` | [Selecting structures: pipelines](#selecting-structures-pipelines) |
-| The files a dataset was published in | `StandardSplit`, `Keep(Unique())`, `Keep(CoreMofVariant(...))` | [Published files](#published-files) |
+| The files a dataset was published in | `StandardSplit`, `Unique()`, `CoreMofVariant(...)` | [Published files](#published-files) |
 | Several datasets, train, val and test sets | a list of `Source`, a list of `LoaderSet` | [Several datasets and sets](#several-datasets-and-sets) |
 | To look at a dataset, or to configure it yourself | `load_dataset` | [`load_dataset`](#load_dataset-looking-at-a-dataset-configuring-it-yourself) |
 
@@ -61,11 +61,11 @@ structures: `auto_loader("mp-20", LoaderSet(128))`, `pipeline.select("mp-20")`.
 | `mpts-52` | inorganic materials | 40,476 | `train`, `val`, `test`: `StandardSplit` | [MPTS-52](../datasets/mpts-52.md) |
 | `alex-mp-20` | inorganic materials | 675,204 | `train`, `val`: `StandardSplit` | [Alex-MP-20](../datasets/alex-mp-20.md) |
 | `materials-project` | inorganic materials | 271,325 | | [Materials Project](../datasets/materials-project.md) |
-| `oqmd` | inorganic materials | 1,407,269 | `unique` (1,259,553): `Keep(Unique())` | [OQMD](../datasets/oqmd.md) |
-| `lematerial` | inorganic materials | 5,335,299 | `unique` (4,927,038): `Keep(Unique())` | [LeMat-Bulk](../datasets/lematerial.md) |
+| `oqmd` | inorganic materials | 1,407,269 | `unique` (1,259,553): `Unique()` | [OQMD](../datasets/oqmd.md) |
+| `lematerial` | inorganic materials | 5,335,299 | `unique` (4,927,038): `Unique()` | [LeMat-Bulk](../datasets/lematerial.md) |
 | `qmof` | MOFs | 20,372 | | [QMOF](../datasets/qmof.md) |
-| `core-mof` | MOFs | 19,081 | `asr`, `fsr`: `Keep(CoreMofVariant(...))` | [CoRE MOF 2019](../datasets/core-mof.md) |
-| `core-mof-2024` | MOFs | 4,488 | `asr`, `fsr`, `ion`, `ncr`: `Keep(CoreMofVariant(...))` | [CoRE MOF 2024](../datasets/core-mof-2024.md) |
+| `core-mof` | MOFs | 19,081 | `asr`, `fsr`: `CoreMofVariant(...)` | [CoRE MOF 2019](../datasets/core-mof.md) |
+| `core-mof-2024` | MOFs | 4,488 | `asr`, `fsr`, `ion`, `ncr`: `CoreMofVariant(...)` | [CoRE MOF 2024](../datasets/core-mof-2024.md) |
 | `qm9` | molecules | 133,885 | | [QM9](../datasets/qm9.md) |
 | `zinc250k` | molecules | 249,427 | | [ZINC250k](../datasets/zinc250k.md) |
 
@@ -75,7 +75,7 @@ structures: `auto_loader("mp-20", LoaderSet(128))`, `pipeline.select("mp-20")`.
   pipeline gives each file back: see [Published files](#published-files). The name of such a
   file, `"mp-20/train"`, raises a `KeyError` which writes the pipeline.
 - **`core-mof` holds the same MOFs several times**, once per variant: keep one with
-  `Keep(CoreMofVariant(...))` before training on it.
+  `CoreMofVariant(...)` before training on it.
 - ZINC20 in 3D and the MOFs of the Cambridge Structural Database are not published: see
   [Datasets to build yourself](../datasets/local.md).
 
@@ -206,6 +206,7 @@ train = selections.subset("train")     # the part of the dataset
 | `Keep(condition)` | one child: the structures which pass the condition |
 | `Split(fractions, seed)` | a random part of the selection to each child |
 | `StandardSplit()` | the published split of a benchmark, see [Published files](#published-files) |
+| `Unique()`, `CoreMofVariant(variant)` | one child: the structures without their duplicates, of a variant of CoRE MOF, see [Published files](#published-files) |
 | `ByProperty(name, values)` | each structure to the child of the value of one of its properties |
 | `Branch()` | the whole selection to every child: to name a selection and cut it again |
 | `Leaf(name)` | no child: names the selection |
@@ -216,8 +217,8 @@ The selections are computed once and kept in a file, see
 ### Keeping structures: `Keep` and conditions
 
 `Keep` keeps the structures which pass a condition. A condition is called on a batch of
-structures and gives the mask of the ones kept: `Filter`, `Unique` and `CoreMofVariant` of
-`torchms.data`, or one of your own.
+structures and gives the mask of the ones kept: `Filter` of `torchms.data`, or one of your
+own.
 
 ```{.python notest}
 from torchms.data import Filter
@@ -331,8 +332,7 @@ torchms.data.selection.node.Keep:
     torchms.data.filters.Filter:
       maximum: {total_energy: 0.0}
   children:
-    - torchms.data.selection.node.Keep:
-        condition: {torchms.data.filters.Unique: {}}
+    - torchms.data.selection.property.Unique:
         children:
           - torchms.data.selection.split.Split:
               fractions: [0.8, 0.1, 0.1]
@@ -351,9 +351,9 @@ structures, and a pipeline gives each file back:
 |---|---|---|---|
 | `perov-5`, `carbon-24`, `mp-20`, `mpts-52` | `split` | 0 `train`, 1 `val`, 2 `test` | `StandardSplit` |
 | `alex-mp-20` | `split` | 0 `train`, 1 `val` | `StandardSplit` |
-| `oqmd`, `lematerial` | `unique` | 1 for the structure kept among its duplicates, 0 for the others | `Keep(Unique())` |
-| `core-mof` | `variant` | 0 `asr`, 1 `fsr` | `Keep(CoreMofVariant(...))` |
-| `core-mof-2024` | `variant` | 0 `asr`, 1 `fsr`, 2 `ion`, 3 `ncr` | `Keep(CoreMofVariant(...))` |
+| `oqmd`, `lematerial` | `unique` | 1 for the structure kept among its duplicates, 0 for the others | `Unique()` |
+| `core-mof` | `variant` | 0 `asr`, 1 `fsr` | `CoreMofVariant(...)` |
+| `core-mof-2024` | `variant` | 0 `asr`, 1 `fsr`, 2 `ion`, 3 `ncr` | `CoreMofVariant(...)` |
 
 They are the nodes of any pipeline: a `Keep` before them applies to every file, and they are
 followed by other nodes. Their selections are kept like the ones of any pipeline.
@@ -380,7 +380,7 @@ test = selections.subset("test")        # 9,046
 - `StandardSplit` is a `ByProperty` on the property `split`: `ByProperty(name, values)` gives
   each structure to the child of the value of one of its properties, of any dataset.
 
-### Without duplicates: `Keep(Unique())`
+### Without duplicates: `Unique()`
 
 OQMD and LeMat-Bulk hold structures which are the same material computed several times.
 `Unique` keeps one of each group, the one of lowest energy per atom (see the pages of
@@ -388,19 +388,18 @@ OQMD and LeMat-Bulk hold structures which are the same material computed several
 made):
 
 ```{.python notest}
-from torchms.data import Unique
-from torchms.data.selection import Keep, Leaf, Split
+from torchms.data.selection import Leaf, Split, Unique
 
-unique = Keep(Unique(), children=(Leaf("unique"),))
+unique = Unique(children=(Leaf("unique"),))
 unique.select("lematerial").subset("unique")       # 4,927,038 of 5,335,299
 
 # without duplicates, then split at random: a duplicate is never on both sides
-pipeline = Keep(Unique(), children=(
+pipeline = Unique(children=(
     Split((0.9, 0.1), seed=0, children=(Leaf("train"), Leaf("val"))),
 ))
 ```
 
-### A variant of CoRE MOF: `Keep(CoreMofVariant(...))`
+### A variant of CoRE MOF: `CoreMofVariant(...)`
 
 The structures of CoRE MOF are cleaned in several ways, each a variant of the same MOF:
 `asr` (all solvent removed), `fsr` (free solvent removed) and, for CoRE MOF 2024, `ion` and
@@ -408,18 +407,18 @@ The structures of CoRE MOF are cleaned in several ways, each a variant of the sa
 you want before anything else.
 
 ```{.python notest}
-from torchms.data import CoreMofVariant, Filter
-from torchms.data.selection import Branch, Keep, Leaf
+from torchms.data import Filter
+from torchms.data.selection import Branch, CoreMofVariant, Keep, Leaf
 
-asr = Keep(CoreMofVariant("asr"), children=(
+asr = CoreMofVariant("asr", children=(
     Keep(Filter(max_atoms=500), children=(Leaf("asr"),)),
 ))
 train = asr.select("core-mof").subset("asr")
 
 # several variants, each its own selection
 both = Branch(children=(
-    Keep(CoreMofVariant("asr"), children=(Leaf("asr"),)),
-    Keep(CoreMofVariant("fsr"), children=(Leaf("fsr"),)),
+    CoreMofVariant("asr", children=(Leaf("asr"),)),
+    CoreMofVariant("fsr", children=(Leaf("fsr"),)),
 ))
 ```
 
@@ -599,17 +598,16 @@ The files a dataset was published in before stay in its repository, read by
 structures as the pipelines of [Published files](#published-files). To make such a file from
 your own structures, see [Preprocessing your own data](preprocessing.md).
 
-A dataset is filtered without a pipeline by `dataset.filter(condition)`, which takes the same
-conditions as `Keep`, and cut by `dataset.subset(indices)`:
+Structures are kept by a pipeline, `Keep(condition)`, and a dataset is cut by
+`dataset.subset(indices)`. A part of a pipeline, `selections.subset("kept")`, is such a
+subset: it stays where the dataset is, a dataset read from its file stays one (nothing is
+copied), a dataset in memory stays in memory, on its CPU or its GPU.
 
 ```{.python notest}
-organic = dataset.filter(Filter(elements=(1, 6, 7, 8)))
+organic = Keep(Filter(elements=(1, 6, 7, 8)), children=(Leaf("organic"),))
+organic.select(dataset).subset("organic")
 first = dataset.subset(range(1000))
 ```
-
-The filter runs at each call, where `Keep` is computed once and kept with the selections. It
-keeps the same structures wherever the dataset is, and leaves it there: a dataset read from its
-file stays one (nothing is copied), a dataset in memory stays in memory, on its CPU or its GPU.
 
 ### Without `auto_loader`
 

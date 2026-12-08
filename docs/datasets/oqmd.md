@@ -12,11 +12,10 @@ One structure per entry of the Open Quantum Materials Database, version 1.8 (Feb
 Structures have 1 to 312 atoms (median 6).
 
 ```{.python notest}
-from torchms.data import Unique
-from torchms.data.selection import Keep, Leaf
+from torchms.data.selection import Leaf, Unique
 
 # one structure per entry, 1,407,269; without the duplicates marked by OQMD: 1,259,553
-pipeline = Keep(Unique(), children=(Leaf("unique"),))
+pipeline = Unique(children=(Leaf("unique"),))
 unique = pipeline.select("oqmd").subset("unique")
 ```
 
@@ -71,11 +70,11 @@ lowest energy per atom of each group (the original entry when energies are exact
 5 eV/atom, then the duplicates marked by OQMD with `Unique`.
 
 ```{.python notest}
-from torchms.data import Filter, Unique
-from torchms.data.selection import Keep, Leaf
+from torchms.data import Filter
+from torchms.data.selection import Keep, Leaf, Unique
 
 clean = Filter(maximum={"total_energy": 0.0, "energy_above_hull": 5.0})
-pipeline = Keep(clean, children=(Keep(Unique(), children=(Leaf("unique"),)),))
+pipeline = Keep(clean, children=(Unique(children=(Leaf("unique"),)),))
 unique = pipeline.select("oqmd").subset("unique")
 ```
 

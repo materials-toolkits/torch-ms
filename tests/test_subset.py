@@ -1,4 +1,4 @@
-"""Subsets and filters of datasets, and a split of what a filter kept."""
+"""Subsets of datasets, the parts a Keep gives, and a split of what it kept."""
 
 import dataclasses
 
@@ -160,43 +160,7 @@ class TestSubset:
         assert len(loader) == 3 and sorted(seen) == index
 
 
-class TestFilter:
-    def test_filter_of_a_dataset(self, dataset, structures):
-        condition = Filter(max_atoms=4, periodic=True)
-        kept = dataset.filter(condition)
-
-        expected = condition(structures).nonzero().squeeze(1).tolist()
-        assert 0 < len(expected) < N
-        assert numbers(kept[:]) == expected
-        assert (kept[:].num_atoms <= 4).all() and kept[:].pbc.all()
-
-    def test_filter_by_chunks(self, hdf5, structures):
-        condition = Filter(equal={"odd": 1})
-
-        assert numbers(hdf5.filter(condition, chunk_size=7)[:]) == list(range(1, N, 2))
-
-    def test_any_function(self, dataset):
-        kept = dataset.filter(lambda structures: structures.properties["number"] < 3)
-
-        assert numbers(kept[:]) == [0, 1, 2]
-
-    def test_filter_of_a_filter(self, dataset):
-        kept = dataset.filter(Filter(equal={"odd": 0})).filter(
-            Filter(minimum={"number": 30})
-        )
-
-        assert numbers(kept[:]) == [30, 32, 34, 36, 38]
-
-    def test_the_filter_does_not_see_the_transform(self, dataset):
-        def transform(structures):
-            return dataclasses.replace(
-                structures, properties={"number": -structures.properties["number"]}
-            )
-
-        kept = dataset.with_transform(transform).filter(Filter(minimum={"number": 38}))
-
-        assert kept[:].properties["number"].tolist() == [-38.0, -39.0]
-
+class TestPart:
     def test_auto_loader_of_a_part(self, hdf5):
         keep = Keep(Filter(known=("total_energy",)), children=(Leaf("a"),))
         part = keep.select(hdf5.hdf5_file, cache=False, device="cpu").subset("a")
@@ -250,33 +214,36 @@ CONDITIONS = {
     "labels": Filter(maximum={"total_energy": -10.0}, known=("total_energy",)),
     "properties": Filter(equal={"odd": 1}, minimum={"number": 7}),
     "nothing kept": Filter(max_energy_above_hull=0.0),
-    "function": lambda structures: structures.lattice.det().abs() > 60.0,
-    "mask on the cpu": lambda structures: (structures.num_atoms > 3).cpu(),
-    # the answer depends on the batch the function is given
-    "depends on the batch": lambda structures: structures.num_atoms
-    > structures.num_atoms.float().mean(),
 }
 
 
+def kept(dataset, condition: Filter, storage: str = "file"):
+    """The part of a dataset a Keep of the condition gives."""
+    device = "cuda" if storage == "cuda" else "cpu"
+    keep = Keep(condition, children=(Leaf("kept"),))
+
+    return keep.select(dataset, cache=False, device=device).subset("kept")
+
+
 class TestSameEverywhere:
-    """A filter keeps the same structures of a dataset wherever it is, and leaves it there."""
+    """A Keep keeps the same structures of a dataset wherever it is, and leaves it there."""
 
     @pytest.mark.parametrize("storage", STORAGES)
     @pytest.mark.parametrize("name", list(CONDITIONS))
-    def test_filter(self, hdf5, structures, storage, name):
+    def test_keep(self, hdf5, structures, storage, name):
         condition = CONDITIONS[name]
         dataset = stored(hdf5, storage)
 
-        kept = dataset.filter(condition, chunk_size=9)
+        part = kept(dataset, condition, storage)
 
-        # the structures the filter of the file keeps
-        expected = numbers(hdf5.filter(condition, chunk_size=9)[:])
-        assert numbers(kept[:]) == expected
+        # the structures which pass the condition
+        expected = condition(structures).nonzero().squeeze(1).tolist()
+        assert numbers(part[:]) == expected
         assert 0 < len(expected) < N or name == "nothing kept"
         # where it was, and what it was
-        assert place(kept) == place(dataset)
-        assert kept[:].device() == dataset[:].device()
-        assert_same(kept[:].to("cpu"), hdf5.subset(expected)[:])
+        assert place(part) == place(dataset)
+        assert part[:].device() == dataset[:].device()
+        assert_same(part[:].to("cpu"), hdf5.subset(expected)[:])
 
     @pytest.mark.parametrize("storage", STORAGES)
     def test_subset_and_split(self, hdf5, storage):
@@ -285,29 +252,30 @@ class TestSameEverywhere:
         subset = dataset.subset([5, 1, 30])
         assert place(subset) == place(dataset) and numbers(subset[:]) == [5, 1, 30]
 
-        # a split of what a filter kept: indices of the filtered dataset
-        kept = dataset.filter(Filter(periodic=True))
-        expected = hdf5.filter(Filter(periodic=True))
+        # a split of what a Keep kept: indices of the part
+        crystals = kept(dataset, Filter(periodic=True), storage)
+        expected = kept(hdf5, Filter(periodic=True))
         split = Split((0.6, 0.4), seed=1, children=(Leaf("a"), Leaf("b")))
         selections = split.select(expected, cache=False, device="cpu")
 
         for name in selections.names():
-            part = kept.subset(selections[name])
+            part = crystals.subset(selections[name])
             assert place(part) == place(dataset)
             assert numbers(part[:]) == numbers(expected.subset(selections[name])[:])
 
     @pytest.mark.parametrize("storage", STORAGES)
     def test_auto_loader(self, hdf5, storage):
-        """The loader gives the structures the filter keeps, on the device asked."""
+        """The loader gives the structures a Keep kept, on the device asked."""
         dataset = stored(hdf5, storage)
         device = "cuda" if storage == "cuda" else "cpu"
         condition = Filter(equal={"odd": 0}, max_atoms=5)
 
-        loader = Loaders.one(dataset.filter(condition), batch_size=4, device=device)
+        part = kept(dataset, condition, storage)
+        loader = Loaders.one(part, batch_size=4, device=device)
         batches = list(loader)
 
         assert sorted(n for batch in batches for n in numbers(batch)) == numbers(
-            hdf5.filter(condition)[:]
+            kept(hdf5, condition)[:]
         )
         assert all(batch.device().type == device for batch in batches)
         # the dataset given is not moved by the loader either

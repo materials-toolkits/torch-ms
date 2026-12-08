@@ -1,9 +1,9 @@
-"""Conditions on the structures of a dataset: Filter, Unique, CoreMofVariant.
+"""Conditions on the structures of a dataset: Filter, or one of your own.
 
 A condition is a frozen dataclass called on the structures of a batch, which
 gives the mask of the structures kept. It is given to the node Keep of a
-pipeline (torchms.data.selection), which keeps the selections it makes, to
-dataset.filter, and Filter to the preprocessing of CIF files.
+pipeline (torchms.data.selection), which keeps the selections it makes, and
+Filter to the preprocessing of CIF files.
 
 A condition of your own is written the same way:
 
@@ -16,7 +16,7 @@ class Stable:
 """
 
 from dataclasses import dataclass, field
-from typing import ClassVar, Optional
+from typing import Optional
 
 import torch
 from jaxtyping import Bool, Float
@@ -55,8 +55,8 @@ class Filter:  # pylint: disable=too-many-instance-attributes
     """Select structures of a batch, returns a mask of the structures to keep.
 
     A structure is kept if it passes every setting given. It is given to the
-    node Keep of a pipeline, Keep(Filter(max_atoms=64)), to dataset.filter and
-    to the preprocessing of CIF files.
+    node Keep of a pipeline, Keep(Filter(max_atoms=64)), and to the
+    preprocessing of CIF files.
 
     A condition on a label or on a named property is not passed by a structure
     without value for it (NaN).
@@ -184,69 +184,3 @@ class Filter:  # pylint: disable=too-many-instance-attributes
             mask &= ~values(structures, name).isnan()
 
         return mask
-
-
-@dataclass(frozen=True)
-class Unique:
-    """Keep one structure per group of duplicates: the unique file of a dataset.
-
-    The structures of lematerial and oqmd have the property "unique", 1 for
-    the structure kept among its duplicates, 0 for the others: the one of
-    lowest energy per atom among the structures with the same fingerprint
-    (lematerial), among the entries marked as duplicates by OQMD (oqmd).
-
-    ```python
-    pipeline = Keep(Unique(), children=(Leaf("unique"),))
-    unique = pipeline.select("lematerial").subset("unique")
-    ```
-
-    Examples:
-        >>> structures = Structures.collate([Structures.diamond()] * 3)
-        >>> structures.properties["unique"] = torch.tensor([1.0, 0.0, 1.0])
-        >>> Unique()(structures)
-        tensor([ True, False,  True])
-    """
-
-    def __call__(self, structures: Structures) -> Bool[torch.Tensor, "n_struct"]:
-        return values(structures, "unique") == 1
-
-
-@dataclass(frozen=True)
-class CoreMofVariant:
-    """Keep the structures of a variant of CoRE MOF: asr, fsr, ion or ncr.
-
-    The structures of core-mof and core-mof-2024 have the property "variant",
-    the position of their variant in VARIANTS: all solvent removed (asr), free
-    solvent removed (fsr), and for core-mof-2024 their ions (ion) and the
-    structures which are not computation-ready (ncr). The same MOF is in
-    several variants: keep one, or several in a Branch.
-
-    ```python
-    pipeline = Keep(CoreMofVariant("fsr"), children=(Leaf("fsr"),))
-    fsr = pipeline.select("core-mof").subset("fsr")
-    ```
-
-    Attributes:
-        variant: Name of the variant kept.
-        VARIANTS: The variants, in the order of the values of the property.
-
-    Examples:
-        >>> structures = Structures.collate([Structures.diamond()] * 3)
-        >>> structures.properties["variant"] = torch.tensor([0.0, 1.0, 1.0])
-        >>> CoreMofVariant("fsr")(structures)
-        tensor([False,  True,  True])
-    """
-
-    variant: str
-
-    VARIANTS: ClassVar[tuple[str, ...]] = ("asr", "fsr", "ion", "ncr")
-
-    def __post_init__(self):
-        if self.variant not in self.VARIANTS:
-            raise ValueError(
-                f'unknown variant "{self.variant}", must be one of '
-                f"{list(self.VARIANTS)}"
-            )
-
-    def __call__(self, structures: Structures) -> Bool[torch.Tensor, "n_struct"]:
-        return values(structures, "variant") == self.VARIANTS.index(self.variant)

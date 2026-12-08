@@ -70,7 +70,7 @@ class HDF5Dataset(Dataset):
     once, to the whole batch.
 
     A dataset can be some of the structures of its file only: the part of a
-    split, or the structures kept by a filter. See subset and filter.
+    split, or the structures kept by a pipeline. See subset.
 
     Args:
         hdf5_file: Path of the HDF5 file.
@@ -208,50 +208,6 @@ class HDF5Dataset(Dataset):
     def named(self, name: str | None) -> "HDF5Dataset":
         """The same dataset with another name, see name."""
         return HDF5Dataset(self.hdf5_file, self.transform, self.indices, name)
-
-    def filter(
-        self,
-        condition: Callable[[Structures], torch.Tensor],
-        chunk_size: int = 65536,
-    ) -> "HDF5Dataset":
-        """Dataset of the structures which pass a condition.
-
-        The same structures are kept, in the same order, as by the filter of
-        the dataset held in memory, on a CPU or a GPU: the condition is given
-        the same batches. The dataset stays a dataset read from its file.
-
-        Args:
-            condition: Gives the mask of the structures of a batch to keep,
-                shape (n_struct,): a torchms.data.filters.Filter, or any
-                function. It is given the structures without the transform,
-                on the CPU.
-            chunk_size: Number of structures read and given to the condition
-                at once.
-
-        Returns:
-            A subset of the dataset, in the same order, reading the same file.
-
-        Examples:
-            >>> import tempfile
-            >>> from torchms.data.filters import Filter
-            >>> batch = Structures.collate([Structures.diamond(), Structures.water()])
-            >>> with tempfile.TemporaryDirectory() as directory:
-            ...     file = os.path.join(directory, "structures.hdf5")
-            ...     HDF5Dataset.from_structures(file, [batch, batch])
-            ...     molecules = HDF5Dataset(file).filter(Filter(periodic=False))
-            ...     len(molecules), molecules[:].num_atoms
-            (2, tensor([3, 3]))
-        """
-        plain = self.with_transform(None)
-
-        # the structures are read by chunks: a file can be larger than memory
-        masks = [
-            condition(plain[start : start + chunk_size]).cpu()
-            for start in range(0, len(self), chunk_size)
-        ]
-        kept = torch.cat(masks).nonzero().squeeze(1)
-
-        return self.subset(kept)
 
     def has_pbc(self) -> bool:
         """Whether the file says which structures are periodic.

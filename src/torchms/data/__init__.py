@@ -10,7 +10,7 @@ from .auto import (
 from .batching import Structures
 from .cif import CifDataset, parse_cif
 from .datasets import available_datasets, dataset_url, load_dataset
-from .filters import CoreMofVariant, Filter, Unique
+from .filters import Filter
 from .hdf5 import HDF5Dataset
 from .loader import OnDevice
 from .memory import InMemoryDataset, MixedDataset, mix
@@ -27,14 +27,12 @@ __all__ = [
     "detect_hardware",
     "Structures",
     "CifDataset",
-    "CoreMofVariant",
     "Filter",
     "HDF5Dataset",
     "InMemoryDataset",
     "MixedDataset",
     "OnDevice",
     "Source",
-    "Unique",
     "VaspDataset",
     "available_datasets",
     "dataset_url",

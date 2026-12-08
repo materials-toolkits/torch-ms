@@ -36,7 +36,7 @@ A dataset is the name of the first column: each dataset is one file, `all.hdf5`.
 `available_datasets()` lists them, `dataset_url("oqmd")` gives the URL of a file. What the
 source published as several files (the training, validation and test sets of a benchmark, the
 structures without duplicates, a variant of CoRE MOF) is a property of the structures, which a
-pipeline gives back: `StandardSplit`, `Keep(Unique())` or `Keep(CoreMofVariant("fsr"))`.
+pipeline gives back: `StandardSplit`, `Unique()` or `CoreMofVariant("fsr")`.
 `load_dataset("mp-20")` gives the dataset itself, to look at its structures, `dataset[:32]`,
 or to choose its revision; `HDF5Dataset.from_hub(repo_id, filename)` loads a file of any
 repository.
@@ -92,7 +92,7 @@ train, val = auto_loader(
 
 Datasets are complete and unfiltered: unphysical labels of the sources are kept, drop them
 with a `Keep(Filter(...))` of a pipeline or when preprocessing. Missing labels are NaN.
-`Keep(Unique())` drops the duplicates
+`Unique()` drops the duplicates
 marked by the source (OQMD) or sharing a fingerprint (LeMat-Bulk), keeping the structure with
 the lowest energy. The dataset cards describe the selection, the labels and
 the checks of each dataset. OQMD and LeMat-Bulk come with an `*_index.parquet` giving the

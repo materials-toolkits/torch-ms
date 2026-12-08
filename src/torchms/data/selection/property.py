@@ -1,11 +1,14 @@
-"""ByProperty: a child per value of a property; StandardSplit, the published split.
+"""Nodes which read a property of the structures: ByProperty, and the published files.
 
+StandardSplit gives back the published split of a benchmark, Unique the
+structures without their duplicates, CoreMofVariant a variant of CoRE MOF.
 See torchms.data.selection.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import ClassVar
 
 import torch
 from jaxtyping import Bool
@@ -55,16 +58,25 @@ class ByProperty(Node):
                 f"{len(self.values)} children, not {len(self.children)}"
             )
 
-    def assign(
-        self, structures: Structures
-    ) -> Bool[torch.Tensor, "n_children n_struct"]:
-        if self.name not in structures.properties:
+    @staticmethod
+    def read(structures: Structures, name: str, node: Node) -> torch.Tensor:
+        """The values of a property of the structures, which a node reads.
+
+        Raises:
+            ValueError: If the structures do not have the property.
+        """
+        if name not in structures.properties:
             raise ValueError(
-                f'the structures have no property "{self.name}", which {self!r} '
+                f'the structures have no property "{name}", which {node!r} '
                 f"reads: {sorted(structures.properties)}"
             )
 
-        given = structures.properties[self.name]
+        return structures.properties[name]
+
+    def assign(
+        self, structures: Structures
+    ) -> Bool[torch.Tensor, "n_children n_struct"]:
+        given = ByProperty.read(structures, self.name, self)
         if self.values is None:
             values = torch.arange(len(self.children), device=given.device)
         else:
@@ -107,3 +119,81 @@ class StandardSplit(ByProperty):
     """
 
     name: str = "split"
+
+
+@dataclass(frozen=True)
+class Unique(Node):
+    """Keep one structure per group of duplicates: the unique file of a dataset.
+
+    The structures of lematerial and oqmd have the property "unique", 1 for
+    the structure kept among its duplicates, 0 for the others: the one of
+    lowest energy per atom among the structures with the same fingerprint
+    (lematerial), among the entries marked as duplicates by OQMD (oqmd). One
+    child.
+
+    ```python
+    pipeline = Unique(children=(Leaf("unique"),))
+    unique = pipeline.select("lematerial").subset("unique")
+    ```
+
+    Examples:
+        >>> from torchms.data.selection import Leaf
+        >>> structures = Structures.collate([Structures.diamond()] * 3)
+        >>> structures.properties["unique"] = torch.tensor([1.0, 0.0, 1.0])
+        >>> Unique(children=(Leaf("unique"),)).assign(structures)
+        tensor([[ True, False,  True]])
+    """
+
+    def __post_init__(self):
+        if len(self.children) > 1:
+            raise ValueError(f"{self!r} has one child, not {len(self.children)}")
+
+    def assign(self, structures: Structures) -> Bool[torch.Tensor, "1 n_struct"]:
+        return (ByProperty.read(structures, "unique", self) == 1).unsqueeze(0)
+
+
+@dataclass(frozen=True)
+class CoreMofVariant(Node):
+    """Keep the structures of a variant of CoRE MOF: asr, fsr, ion or ncr.
+
+    The structures of core-mof and core-mof-2024 have the property "variant",
+    the position of their variant in VARIANTS: all solvent removed (asr), free
+    solvent removed (fsr), and for core-mof-2024 their ions (ion) and the
+    structures which are not computation-ready (ncr). The same MOF is in
+    several variants: keep one, or several in a Branch. One child.
+
+    ```python
+    pipeline = CoreMofVariant("fsr", children=(Leaf("fsr"),))
+    fsr = pipeline.select("core-mof").subset("fsr")
+    ```
+
+    Attributes:
+        variant: Name of the variant kept.
+        VARIANTS: The variants, in the order of the values of the property.
+
+    Examples:
+        >>> from torchms.data.selection import Leaf
+        >>> structures = Structures.collate([Structures.diamond()] * 3)
+        >>> structures.properties["variant"] = torch.tensor([0.0, 1.0, 1.0])
+        >>> CoreMofVariant("fsr", children=(Leaf("fsr"),)).assign(structures)
+        tensor([[False,  True,  True]])
+    """
+
+    variant: str
+
+    VARIANTS: ClassVar[tuple[str, ...]] = ("asr", "fsr", "ion", "ncr")
+
+    def __post_init__(self):
+        if self.variant not in self.VARIANTS:
+            raise ValueError(
+                f'unknown variant "{self.variant}", must be one of '
+                f"{list(self.VARIANTS)}"
+            )
+
+        if len(self.children) > 1:
+            raise ValueError(f"{self!r} has one child, not {len(self.children)}")
+
+    def assign(self, structures: Structures) -> Bool[torch.Tensor, "1 n_struct"]:
+        variant = ByProperty.read(structures, "variant", self)
+
+        return (variant == self.VARIANTS.index(self.variant)).unsqueeze(0)

@@ -314,7 +314,7 @@ class TestSources:
         assert again.sources == ("c", "a", "b")
         assert again.structures.source.tolist() == [0] * 10 + [1] * 10 + [2] * 47
 
-    def test_kept_by_subset_filter_and_to(self, crystals, molecules):
+    def test_kept_by_subset_and_to(self, crystals, molecules):
         named = [
             InMemoryDataset(crystals.structures, sources=["crystals"]),
             InMemoryDataset(molecules.structures, sources=["molecules"]),
@@ -325,7 +325,8 @@ class TestSources:
         assert subset.sources == ("crystals", "molecules")
         assert subset.structures.source.tolist() == [1, 0]
 
-        kept = together.filter(lambda structures: ~structures.pbc.all(dim=1))
+        molecules_only = (~together.structures.pbc.all(dim=1)).nonzero().squeeze(1)
+        kept = together.subset(molecules_only)
         assert kept.sources == together.sources
         assert set(kept.structures.source.tolist()) == {1}
 

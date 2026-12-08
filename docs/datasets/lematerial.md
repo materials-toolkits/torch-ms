@@ -14,11 +14,10 @@ computed with the PBE functional.
 Structures have 1 to 444 atoms (median 6).
 
 ```{.python notest}
-from torchms.data import Unique
-from torchms.data.selection import Keep, Leaf
+from torchms.data.selection import Leaf, Unique
 
 # one structure per fingerprint: 4,927,038 of 5,335,299
-pipeline = Keep(Unique(), children=(Leaf("unique"),))
+pipeline = Unique(children=(Leaf("unique"),))
 unique = pipeline.select("lematerial").subset("unique")
 ```
 
@@ -73,11 +72,11 @@ computed from the total energies of the dataset.
 one structure per fingerprint with `Unique`.
 
 ```{.python notest}
-from torchms.data import Filter, Unique
-from torchms.data.selection import Keep, Leaf
+from torchms.data import Filter
+from torchms.data.selection import Keep, Leaf, Unique
 
 pipeline = Keep(Filter(maximum={"total_energy": 0.0}), children=(
-    Keep(Unique(), children=(Leaf("unique"),)),
+    Unique(children=(Leaf("unique"),)),
 ))
 unique = pipeline.select("lematerial").subset("unique")
 ```

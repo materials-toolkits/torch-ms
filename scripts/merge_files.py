@@ -34,7 +34,7 @@ import torch
 from torchms.data.batching import Structures
 from torchms.data.datasets import DATASETS, DatasetAlias
 from torchms.data.hdf5 import PROPERTIES_GROUP, HDF5Dataset
-from torchms.data.filters import CoreMofVariant
+from torchms.data.selection import CoreMofVariant
 
 # structures read at once: alex-mp-20 has 675,204
 CHUNK = 50_000

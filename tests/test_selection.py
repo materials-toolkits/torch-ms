@@ -20,7 +20,6 @@ import yaml
 
 from torchms.config import InvalidConfig
 from torchms.data import (
-    CoreMofVariant,
     Filter,
     HDF5Dataset,
     InMemoryDataset,
@@ -28,12 +27,12 @@ from torchms.data import (
     LoaderSet,
     Source,
     Structures,
-    Unique,
     auto_loader,
 )
 from torchms.data.selection import (
     Branch,
     ByProperty,
+    CoreMofVariant,
     Keep,
     Leaf,
     Node,
@@ -41,6 +40,7 @@ from torchms.data.selection import (
     Selections,
     Split,
     StandardSplit,
+    Unique,
 )
 
 N = 30
@@ -531,13 +531,11 @@ class TestDefaultFile:
         for selection in made.names():
             assert again[selection].tolist() == made[selection].tolist()
 
-    def test_a_filter_has_a_file_of_its_rows(self, tmp_path, mp20):
-        def small(structures):
-            return numbers(structures) < 15
-
-        filtered = mp20.filter(small)
-        pipeline().select(filtered, config=config("file"))
-        pipeline().select(filtered, config=config("file"))
+    def test_a_part_has_a_file_of_its_rows(self, tmp_path, mp20):
+        small = Keep(Filter(maximum={"number": 14.0}), children=(Leaf("small"),))
+        part = small.select(mp20, cache=False, device="cpu").subset("small")
+        pipeline().select(part, config=config("file"))
+        pipeline().select(part, config=config("file"))
 
         assert len(files(tmp_path)) == 1
 
@@ -647,19 +645,15 @@ class TestKeep:
         node = Keep(Filter(max_atoms=64, maximum={"total_energy": 0.0}))
 
         assert repr(node) == "Keep(Filter(max_atoms=64, maximum={'total_energy': 0.0}))"
-        assert repr(Keep(Unique())) == "Keep(Unique())"
-        assert (
-            repr(Keep(CoreMofVariant("fsr"))) == "Keep(CoreMofVariant(variant='fsr'))"
-        )
+        assert repr(Keep(Filter())) == "Keep(Filter())"
 
-    def test_the_same_structures_as_filter(self, dataset, storage):
+    def test_the_structures_which_pass_the_condition(self, dataset, storage):
         condition = Filter(maximum={"number": 20}, periodic=True)
         selections = run(dataset, Keep(condition, children=(Leaf("a"),)), storage)
 
-        filtered = dataset.filter(condition)
-        kept = numbers(filtered[torch.arange(len(filtered))])
-        assert selections["a"].tolist() == kept.tolist()
-        assert selections["a"].tolist() == list(range(0, 21, 2))
+        every = dataset[torch.arange(len(dataset))]
+        kept = condition(every).nonzero().squeeze(1)
+        assert selections["a"].tolist() == kept.tolist() == list(range(0, 21, 2))
 
     def test_equal_conditions_have_one_digest(self):
         def node(condition):
@@ -671,7 +665,7 @@ class TestKeep:
         assert (
             node(Filter(max_atoms=64)).digest() != node(Filter(max_atoms=65)).digest()
         )
-        assert node(Unique()).digest() != node(CoreMofVariant("asr")).digest()
+        assert node(Multiple(2)).digest() != node(Multiple(3)).digest()
 
     @pytest.mark.parametrize(
         "condition",
@@ -697,14 +691,14 @@ class TestKeep:
 
     def test_one_child(self):
         with pytest.raises(ValueError, match="one child, not 2"):
-            Keep(Unique(), children=(Leaf("a"), Leaf("b")))
+            Keep(Filter(), children=(Leaf("a"), Leaf("b")))
 
     def test_the_code_of_the_condition_is_tracked(self):
         assert Keep(Multiple(2), children=(Leaf("a"),)).modules() == {
             "torchms.data.selection.node",
             __name__,
         }
-        assert "torchms.data.filters" in Keep(Unique(), children=(Leaf("a"),)).code()
+        assert "torchms.data.filters" in Keep(Filter(), children=(Leaf("a"),)).code()
 
     def test_yaml_with_tuples_and_dictionaries(self, tmp_path):
         root = Keep(
@@ -714,7 +708,7 @@ class TestKeep:
                 maximum={"total_energy": 0.0},
                 known=("band_gap",),
             ),
-            children=(Keep(CoreMofVariant("ncr"), children=(Leaf("a"),)),),
+            children=(CoreMofVariant("ncr", children=(Leaf("a"),)),),
         )
         root.save(tmp_path / "pipeline.yaml")
 
@@ -736,8 +730,6 @@ class TestKeep:
     def test_a_condition_with_an_unknown_setting(self):
         with pytest.raises(InvalidConfig, match=r"unknown fields \['max'\]"):
             Node.from_mapping(keep(Filter, {"max": 3}))
-        with pytest.raises(InvalidConfig, match="unknown variant"):
-            Node.from_mapping(keep(CoreMofVariant, {"variant": "xyz"}))
 
 
 class TestSelections:
@@ -1161,19 +1153,19 @@ def published(storage, tmp_path, structures):
 
 class TestPublished:
     def test_unique(self, published, storage):
-        selections = run(published, Keep(Unique(), children=(Leaf("unique"),)), storage)
+        selections = run(published, Unique(children=(Leaf("unique"),)), storage)
 
         assert selections["unique"].tolist() == list(range(0, N, 2))
 
     def test_a_variant(self, published, storage):
-        root = Keep(CoreMofVariant("fsr"), children=(Leaf("fsr"),))
+        root = CoreMofVariant("fsr", children=(Leaf("fsr"),))
 
         assert run(published, root, storage)["fsr"].tolist() == list(range(1, N, 4))
 
     def test_every_variant(self, published, storage):
         root = Branch(
             children=tuple(
-                Keep(CoreMofVariant(name), children=(Leaf(name),))
+                CoreMofVariant(name, children=(Leaf(name),))
                 for name in CoreMofVariant.VARIANTS
             )
         )
@@ -1185,24 +1177,34 @@ class TestPublished:
     def test_an_unknown_variant(self):
         with pytest.raises(ValueError, match="unknown variant"):
             CoreMofVariant("xyz")
+        with pytest.raises(InvalidConfig, match="unknown variant"):
+            Node.from_mapping(
+                {CoreMofVariant.import_path(): {"variant": "xyz", "children": ["a"]}}
+            )
+
+    def test_one_child(self):
+        with pytest.raises(ValueError, match="one child, not 2"):
+            Unique(children=(Leaf("a"), Leaf("b")))
+        with pytest.raises(ValueError, match="one child, not 2"):
+            CoreMofVariant("asr", children=(Leaf("a"), Leaf("b")))
 
     def test_without_the_property(self, dataset, storage):
-        with pytest.raises(KeyError, match='unknown label or property "unique"'):
-            run(dataset, Keep(Unique(), children=(Leaf("unique"),)), storage)
-        with pytest.raises(KeyError, match='unknown label or property "variant"'):
-            run(dataset, Keep(CoreMofVariant("asr"), children=(Leaf("asr"),)), storage)
+        with pytest.raises(ValueError, match='no property "unique"'):
+            run(dataset, Unique(children=(Leaf("unique"),)), storage)
+        with pytest.raises(ValueError, match='no property "variant"'):
+            run(dataset, CoreMofVariant("asr", children=(Leaf("asr"),)), storage)
 
     def test_yaml(self, tmp_path):
         root = Branch(
             children=(
-                Keep(Unique(), children=(Leaf("unique"),)),
-                Keep(CoreMofVariant("ncr"), children=(Leaf("ncr"),)),
+                Unique(children=(Leaf("unique"),)),
+                CoreMofVariant("ncr", children=(Leaf("ncr"),)),
             )
         )
         root.save(tmp_path / "pipeline.yaml")
         text = (tmp_path / "pipeline.yaml").read_text()
 
-        assert "torchms.data.filters.CoreMofVariant" in text
+        assert "torchms.data.selection.property.CoreMofVariant" in text
         assert "variant: ncr" in text
         assert Node.load(tmp_path / "pipeline.yaml") == root
 
@@ -1229,7 +1231,7 @@ class TestBound:
         else:
             assert low.name == "low"
             # kept by what makes another dataset of it
-            assert low.subset([0]).name == low.filter(lambda s: s.num_atoms > 0).name
+            assert low.subset([0]).name == "low"
             assert low.with_transform(None).name == "low"
             assert InMemoryDataset.from_hdf5(low).sources == ("low",)
 
