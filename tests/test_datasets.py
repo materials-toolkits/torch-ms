@@ -71,7 +71,8 @@ def test_a_published_file_writes_its_pipeline(name, pipeline):
     with pytest.raises(KeyError) as raised:
         resolve(name)
 
-    assert f'{pipeline}.select("{key}")' in str(raised.value)
+    file = name.partition("/")[2]
+    assert f'load_dataset("{key}", select={pipeline})["{file}"]' in str(raised.value)
 
 
 def test_the_pipelines_of_the_registry_run():

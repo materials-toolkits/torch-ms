@@ -6,7 +6,7 @@ from typing import Any
 
 import torch
 
-from torchms.data import AutoLoader, LoaderSet, Source, auto_loader
+from torchms.data import AutoLoader, auto_loader
 from torchms.data.datasets import DatasetLike
 
 
@@ -15,22 +15,17 @@ class Loaders:
 
     @staticmethod
     def one(
-        source: DatasetLike | Source,
+        source: DatasetLike,
         device: torch.device | str | None = None,
         probe: bool = True,
         **options: Any,
     ) -> AutoLoader:
-        """The loader of one dataset: a published name, a path, a Source or an object.
-
-        A dataset object is the source "data".
+        """The loader of one dataset: a published name, a path or an object.
 
         Args:
             source: The dataset.
             device: Device of the batches.
             probe: See auto_loader.
-            **options: The settings of its LoaderSet.
+            **options: The other arguments of auto_loader, batch_size first.
         """
-        if not isinstance(source, (str, Source)):
-            source = Source(source, name="data")
-
-        return auto_loader(source, LoaderSet(**options), device=device, probe=probe)
+        return auto_loader(source, device=device, probe=probe, **options)

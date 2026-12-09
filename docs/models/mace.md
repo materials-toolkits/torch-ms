@@ -21,11 +21,13 @@ tensor products, normalized activations) are written with torch alone.
 | Largest difference with the original | 5e-15 eV/atom, in double precision |
 
 ```{.python notest}
-from torchms.data import LoaderSet, auto_loader
+from torchms.data import auto_loader
 from torchms.models import MACE
 
 model = MACE.from_pretrained(device="cuda")
-loader = auto_loader("mp-20", LoaderSet(128, transform=MACE.transform()), device="cuda")
+loader = auto_loader(
+    "mp-20", batch_size=128, transform=MACE.transform(), device="cuda"
+)
 
 for structures in loader:                  # on the GPU, with the graph built there
     energy = model(structures)             # (128,), eV

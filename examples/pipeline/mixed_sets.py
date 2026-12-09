@@ -17,7 +17,7 @@ import argparse
 
 import torch
 
-from torchms.data import Filter, LoaderSet, Source, auto_loader
+from torchms.data import Filter, auto_loader, load_dataset
 from torchms.data.loader import Branch, Keep, Output, Part, Split, StandardSplit
 from torchms.graph.transforms import AddRadiusGraph
 
@@ -57,35 +57,39 @@ lematerial = Keep(
 # mp-20: its published split
 mp20 = StandardSplit(Output("train"), Output("val"), Output("test"))
 
-# the parts of a source are "<name>/<output>"
+# the outputs of each pipeline, each one a dataset
+lemat = load_dataset(args.lematerial, select=lematerial)
+mp = load_dataset(args.mp_20, select=mp20)
+
 graphs = AddRadiusGraph(5.0)
-train, val = auto_loader(
-    [
-        Source(args.lematerial, lematerial, name="lemat"),
-        Source(args.mp_20, mp20, name="mp-20"),
-    ],
-    [
-        # in every batch: half small and a quarter large structures of
-        # lematerial, a quarter of mp-20; the epoch ends with the first part
-        # which cannot fill its share any more
-        LoaderSet(
-            args.batch_size,
-            ratio={"lemat/train": 0.5, "lemat/large": 0.25, "mp-20/train": 0.25},
-            transform=graphs,
-            shuffle=True,
-        ),
-        # the parts one after the other, each structure once
-        LoaderSet(
-            4 * args.batch_size, parts=["lemat/val", "mp-20/val"], transform=graphs
-        ),
-    ],
+
+# in every batch: half small and a quarter large structures of lematerial, a
+# quarter of mp-20; the epoch ends with the first dataset which cannot fill
+# its share any more
+train = auto_loader(
+    lemat["train"],
+    lemat["large"],
+    mp["train"],
+    batch_size=args.batch_size,
+    shares=(0.5, 0.25, 0.25),
+    transform=graphs,
+    shuffle=True,
+    device=args.device,
+)
+
+# the datasets one after the other, each structure once
+val = auto_loader(
+    lemat["val"],
+    mp["val"],
+    batch_size=4 * args.batch_size,
+    transform=graphs,
     device=args.device,
 )
 
 print(f"train: {len(train)} batches per epoch")
 print(f"val: {len(val.dataset)} structures, {len(val)} batches")
 
-# the part of each structure: its position in the ratio
+# the dataset of each structure: its position in the call
 structures = next(iter(train))
 counts = torch.bincount(structures.source.cpu(), minlength=3).tolist()
 print("first batch: " + " / ".join(str(count) for count in counts))

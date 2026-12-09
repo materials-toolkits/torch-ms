@@ -20,11 +20,13 @@ torch, their roots included. Forces and stress are not included.
 | Largest difference with the original | 1.6e-6 eV/atom |
 
 ```{.python notest}
-from torchms.data import LoaderSet, auto_loader
+from torchms.data import auto_loader
 from torchms.models import M3GNet
 
 model = M3GNet.from_pretrained(device="cuda")
-loader = auto_loader("mp-20", LoaderSet(128, transform=M3GNet.transform()), device="cuda")
+loader = auto_loader(
+    "mp-20", batch_size=128, transform=M3GNet.transform(), device="cuda"
+)
 
 for structures in loader:                  # on the GPU, with the graph built there
     energy = model(structures)             # (128,), eV

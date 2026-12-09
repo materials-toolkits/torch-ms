@@ -11,9 +11,9 @@ Every material of the `summary` collection of the Materials Project, database ve
 | Within 0.1 eV/atom of the hull | 216,917 |
 
 ```{.python notest}
-from torchms.data import LoaderSet, auto_loader
+from torchms.data import auto_loader
 
-loader = auto_loader("materials-project", LoaderSet(128, shuffle=True))
+loader = auto_loader("materials-project", batch_size=128, shuffle=True)
 ```
 
 ## Labels
@@ -46,13 +46,12 @@ missing for four of them.
 also drops the four structures without energy above the hull.
 
 ```{.python notest}
-from torchms.data import Filter, LoaderSet, Source, auto_loader
+from torchms.data import Filter, auto_loader, load_dataset
 from torchms.data.loader import Keep, Output
 
 pipeline = Keep(Output("stable"), Filter(max_energy_above_hull=0.1))
-loader = auto_loader(
-    Source("materials-project", pipeline), LoaderSet(128, parts=["materials-project/stable"])
-)
+outputs = load_dataset("materials-project", select=pipeline)
+loader = auto_loader(outputs["stable"], batch_size=128)
 ```
 
 | Filter | Keeps, of 271,325 |

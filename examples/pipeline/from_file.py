@@ -15,7 +15,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from torchms.data import HDF5Dataset, LoaderSet, Source, Structures, auto_loader
+from torchms.data import HDF5Dataset, Structures, auto_loader, load_dataset
 from torchms.graph.transforms import AddRadiusGraph
 
 PIPELINE = Path(__file__).with_name("pipeline.yaml")
@@ -37,23 +37,24 @@ with tempfile.TemporaryDirectory() as directory:
         examples = [Structures.diamond(), Structures.zincblende(), Structures.water()]
         HDF5Dataset.from_structures(file, Structures.collate(examples * 100))
 
-    # the parts of a source are "<name>/<selection>": the name is the stem of
-    # the file by default, "my_structures" for my_structures.hdf5
-    source = Source(file, PIPELINE, name="data")
+    # a dataset per Output of the pipeline: train, val and test
+    outputs = load_dataset(file, select=PIPELINE)
     graphs = AddRadiusGraph(5.0)
 
-    train, val = auto_loader(
-        source,
-        [
-            LoaderSet(128, parts=["data/train"], transform=graphs, shuffle=True),
-            LoaderSet(512, parts=["data/val"], transform=graphs),
-        ],
+    train = auto_loader(
+        outputs["train"],
+        batch_size=128,
+        transform=graphs,
+        shuffle=True,
         device=args.device,
+    )
+    val = auto_loader(
+        outputs["val"], batch_size=512, transform=graphs, device=args.device
     )
 
     print(f"train: {len(train.dataset)} structures, {len(train)} batches")
     print(f"val: {len(val.dataset)} structures, {len(val)} batches")
-    print(f"\n{train.config}\n")
+    print(f"\n{train}\n")
 
     for epoch in range(args.epochs):
         n_edges = sum(int(batch.graph.num_edges.sum()) for batch in train)

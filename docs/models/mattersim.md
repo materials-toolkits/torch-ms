@@ -20,11 +20,13 @@ in one another. Forces and stress are not included.
 | Largest difference with the original | 9.5e-7 eV/atom (1M), 1.9e-6 eV/atom (5M) |
 
 ```{.python notest}
-from torchms.data import LoaderSet, auto_loader
+from torchms.data import auto_loader
 from torchms.models import MatterSim
 
 model = MatterSim.from_pretrained(device="cuda")
-loader = auto_loader("mp-20", LoaderSet(128, transform=MatterSim.transform()), device="cuda")
+loader = auto_loader(
+    "mp-20", batch_size=128, transform=MatterSim.transform(), device="cuda"
+)
 
 for structures in loader:                  # on the GPU, with the graph built there
     energy = model(structures)             # (128,), eV

@@ -70,7 +70,7 @@ nav:
       - Using models: guide/models.md
       - Energy above the hull: guide/energy.md
       - Relaxation and molecular dynamics: guide/simulation.md
-      - Preprocessing your own data: guide/preprocessing.md
+      - Your own structures: guide/preprocessing.md
   - Datasets:
       - Overview: datasets/index.md
       - Inorganic materials:

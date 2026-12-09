@@ -84,6 +84,6 @@ CUDA version. The energy estimator runs on CPU but is much faster on a GPU: abou
 ## Command line
 
 The library installs one command, `preprocessing`, which converts CIF files to the HDF5
-format of the datasets (see [Preprocessing your own data](preprocessing.md)).
+format of the datasets (see [Your own structures](preprocessing.md)).
 
 To change TorchMS itself, see [Development](../development.md).

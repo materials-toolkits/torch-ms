@@ -27,11 +27,11 @@ class Selection:
     """Some structures of a dataset, and the nodes which selected them.
 
     A selection is given to a node of a pipeline, and the selection of an output
-    is returned by Node.select.
+    is returned by Node.selections.
 
     Attributes:
         indices: Positions of the structures in the dataset given to
-            Node.select, on the CPU, in ascending order without duplicates,
+            Node.selections, on the CPU, in ascending order without duplicates,
             shape (n,).
         steps: Its route: the nodes from the first node of the pipeline to
             the selection, the key of each node and of the child taken, see
@@ -71,9 +71,8 @@ class Selections:
     def __getitem__(self, name: str) -> Int[torch.Tensor, "n"]:
         """Indices of the structures of a selection, in the dataset.
 
-        The part of the dataset is dataset.subset(selections[name]).
-        auto_loader takes the pipeline instead, Source(dataset, pipeline), and
-        names the part "<source>/<selection>".
+        The dataset of the selection is dataset.subset(selections[name]),
+        which dataset.select(pipeline)[name] gives, see Outputs.
 
         Raises:
             KeyError: If there is no selection of this name.
@@ -83,7 +82,7 @@ class Selections:
             >>> from torchms.data.loader import Output, Part, Split
             >>> dataset = InMemoryDataset(Structures.collate([Structures.water()] * 10))
             >>> split = Split(Part(Output("train"), 0.8), Part(Output("test"), 0.2))
-            >>> selections = split.select(dataset, cache=False)
+            >>> selections = split.selections(dataset, cache=False)
             >>> selections["test"]
             tensor([2, 6])
             >>> len(dataset.subset(selections["test"]))
@@ -114,7 +113,7 @@ class Selections:
         rows, ".rows-<hash>", see rows_tag.
 
         Args:
-            dataset: The dataset given to Node.select.
+            dataset: The dataset given to Node.selections.
             digest: The digest of the pipeline, see Node.digest.
 
         Returns:

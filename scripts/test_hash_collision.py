@@ -27,9 +27,7 @@ from torchms.data.batching import Structures
 from torchms.data.loader import Output, Unique
 from torchms.graph.atomic_radius import atomic_radius
 
-lematerial = load_dataset("lematerial")
-selections = Unique(Output("unique")).select(lematerial)
-lematerial = lematerial.subset(selections["unique"])
+lematerial = load_dataset("lematerial", select=Unique(Output("unique")))["unique"]
 
 loader = DataLoader(lematerial, batch_size=128, shuffle=True)
 

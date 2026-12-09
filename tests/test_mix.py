@@ -9,10 +9,9 @@ from torchms.data import (
     HDF5Dataset,
     InMemoryDataset,
     LoaderConfig,
-    LoaderSet,
-    Source,
     Structures,
     auto_loader,
+    load_dataset,
 )
 from torchms.data.loader import config as loader_config
 from torchms.data.loader import Keep, Output, Part, Split
@@ -156,9 +155,9 @@ class TestAutoLoader:
         return paths
 
     @staticmethod
-    def train_loader(files, device="cpu", **options):
-        """The set of the two files, given by a LoaderSet of the options."""
-        return auto_loader(files, LoaderSet(**options), device=device)
+    def train_loader(files, counts, device="cpu", **options):
+        """The loader of the two files, mixed in counts."""
+        return auto_loader(*files, shares=counts, device=device, **options)
 
     def check(self, loader, n_batches: int):
         batches = list(loader)
@@ -176,7 +175,7 @@ class TestAutoLoader:
         loader = self.train_loader(
             files,
             batch_size=8,
-            ratio={"crystals": 2, "molecules": 6},
+            counts=(2, 6),
             transform=AddRadiusGraph(2.0),
             shuffle=True,
             generator=torch.Generator().manual_seed(0),
@@ -192,7 +191,7 @@ class TestAutoLoader:
         loader = self.train_loader(
             files,
             batch_size=8,
-            ratio={"crystals": 2, "molecules": 6},
+            counts=(2, 6),
             transform=AddRadiusGraph(2.0),
             shuffle=True,
             device="cpu",
@@ -208,7 +207,7 @@ class TestAutoLoader:
         loader = self.train_loader(
             files,
             batch_size=8,
-            ratio={"crystals": 2, "molecules": 6},
+            counts=(2, 6),
             transform=AddRadiusGraph(2.0),
             shuffle=True,
             device="cpu",
@@ -225,7 +224,7 @@ class TestAutoLoader:
         loader = self.train_loader(
             files,
             batch_size=8,
-            ratio={"crystals": 2, "molecules": 6},
+            counts=(2, 6),
             transform=AddRadiusGraph(2.0),
             shuffle=True,
             device="cpu",
@@ -237,7 +236,7 @@ class TestAutoLoader:
         loader = self.train_loader(
             files,
             batch_size=8,
-            ratio={"crystals": 2, "molecules": 6},
+            counts=(2, 6),
             epoch="longest",
             transform=AddRadiusGraph(2.0),
             shuffle=True,
@@ -250,15 +249,16 @@ class TestAutoLoader:
 
     def test_filter_split_then_mix(self, files):
         """Half of the crystals, half of the molecules, one crystal for three molecules."""
-        sources = [
-            Source(files[0], Keep(Output("odd"), Odd())),
-            Source(
-                files[1], Split(Part(Output("half"), 0.5), Part(Output("rest"), 0.5))
-            ),
-        ]
+        odd = load_dataset(files[0], select=Keep(Output("odd"), Odd()))
+        half = load_dataset(
+            files[1], select=Split(Part(Output("half"), 0.5), Part(Output("rest"), 0.5))
+        )
         loader = auto_loader(
-            sources,
-            LoaderSet(4, ratio={"crystals/odd": 1, "molecules/half": 3}, shuffle=True),
+            odd["odd"],
+            half["half"],
+            batch_size=4,
+            shares=(1, 3),
+            shuffle=True,
             device="cpu",
         )
 
@@ -271,19 +271,14 @@ class TestAutoLoader:
             batch.pbc.all(dim=1).tolist() == [True, False, False, False]
             for batch in batches
         )
-        assert loader.dataset.sources == ("crystals/odd", "molecules/half")
 
     def test_invalid(self, files, monkeypatch):
         with pytest.raises(ValueError, match="sum to the batch size"):
-            self.train_loader(
-                files, batch_size=8, ratio={"crystals": 2, "molecules": 2}
-            )
+            self.train_loader(files, batch_size=8, counts=(2, 2))
 
         monkeypatch.setattr(loader_config, "RAM_SHARE", 0.0)
         with pytest.raises(ValueError, match="do not fit"):
-            self.train_loader(
-                files, batch_size=8, ratio={"crystals": 2, "molecules": 6}
-            )
+            self.train_loader(files, batch_size=8, counts=(2, 6))
 
 
 class TestSources:
@@ -376,13 +371,16 @@ class TestSources:
 
         config = LoaderConfig("ram", 8, 0, "device")
         loader = auto_loader(
-            [files[0], Source(HDF5Dataset(files[1]), name="molecules")],
-            LoaderSet(8, shuffle=True, config=config),
+            files[0],
+            HDF5Dataset(files[1]),
+            batch_size=8,
+            shuffle=True,
+            config=config,
             device="cpu",
         )
 
-        # named by the stem of a file, by the name given to a dataset
-        assert loader.dataset.sources == ("crystals", "molecules")
+        # named by their files
+        assert loader.dataset.sources == tuple(files)
         for batch in loader:
             crystal = batch.pbc.all(dim=1)
             assert torch.equal(batch.source == 0, crystal)

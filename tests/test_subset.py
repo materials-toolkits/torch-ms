@@ -12,9 +12,8 @@ from torchms.data import (
     HDF5Dataset,
     InMemoryDataset,
     Structures,
-    LoaderSet,
-    Source,
     auto_loader,
+    load_dataset,
 )
 from torchms.data import hdf5 as hdf5_module
 from torchms.data.loader.config import dataset_size
@@ -176,11 +175,8 @@ class TestSubset:
 class TestPart:
     def test_auto_loader_of_a_part(self, hdf5):
         keep = Keep(Output("a"), Filter(known=("total_energy",)))
-        loader = auto_loader(
-            Source(hdf5.hdf5_file, keep, name="data"),
-            LoaderSet(4, parts=["data/a"]),
-            device="cpu",
-        )
+        outputs = load_dataset(hdf5.hdf5_file, select=keep)
+        loader = auto_loader(outputs["a"], batch_size=4, device="cpu")
 
         assert sorted(n for batch in loader for n in numbers(batch)) == [
             n for n in range(N) if n != 5
@@ -188,10 +184,8 @@ class TestPart:
 
     def test_a_part_and_a_file(self, hdf5):
         keep = Keep(Output("a"), Filter(maximum={"number": 2}))
-        part = hdf5.subset(keep.select(hdf5, cache=False)["a"])
-        loader = auto_loader(
-            [Source(part, name="a"), hdf5.hdf5_file], LoaderSet(4), device="cpu"
-        )
+        part = hdf5.select(keep, cache=False)["a"]
+        loader = auto_loader(part, hdf5.hdf5_file, batch_size=4, device="cpu")
 
         assert len(loader.dataset) == 3 + N
 
@@ -237,7 +231,7 @@ def kept(dataset, condition: Filter):
     """The part of a dataset a Keep of the condition gives."""
     keep = Keep(Output("kept"), condition)
 
-    return dataset.subset(keep.select(dataset, cache=False)["kept"])
+    return dataset.select(keep, cache=False)["kept"]
 
 
 class TestSameEverywhere:
@@ -271,7 +265,7 @@ class TestSameEverywhere:
         crystals = kept(dataset, Filter(periodic=True))
         expected = kept(hdf5, Filter(periodic=True))
         split = Split(Part(Output("a"), 0.6), Part(Output("b"), 0.4), seed=1)
-        selections = split.select(expected, cache=False)
+        selections = split.selections(expected, cache=False)
 
         for name in selections.names():
             part = crystals.subset(selections[name])

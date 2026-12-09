@@ -104,7 +104,7 @@ RuntimeError: received 0 items of ancdata
 OSError: [Errno 24] Too many open files
 ```
 
-`auto_loader` and `Node.select` call `Hardware.allow_open_files()` before they start
+`auto_loader` and `dataset.select` call `Hardware.allow_open_files()` before they start
 workers. It raises the soft limit of the process to 65,536 with `resource.setrlimit`, or to
 the hard limit when it is lower: the hard limit is the one the system allows, which a process
 cannot raise. A limit already higher is kept, never lowered, and nothing is done on Windows.
@@ -246,15 +246,19 @@ hundreds of atoms, and a machine where the file or the CPU alone is the right ch
 
 ### Several datasets
 
-The parts of a set, from several sources, are loaded as one dataset in memory, on the GPU if it fits there by the rule
-above, in RAM otherwise: a shuffled batch then mixes the structures of all of them, crystals
-and molecules. A file cannot be shuffled with another one at this speed, so datasets which do
-not fit together in memory are refused with an error. The rest is the table above.
+The datasets given to one call of `auto_loader` are loaded as one dataset in memory, on the
+GPU if they fit there by the rule above, in RAM otherwise: a shuffled batch then mixes the
+structures of all of them, crystals and molecules. A file cannot be shuffled with another one
+at this speed, so datasets which do not fit together in memory are refused with an error. The
+rest is the table above.
 
-With the `ratio` of a set (see [Several datasets and sets](../guide/datasets.md#several-datasets-and-sets)),
-every batch holds a fixed number of structures of each part. This is done by the order of an
+Each call decides for its own datasets, from the memory free when it is called: the loader of
+training first, the largest, then the ones of validation in what it left.
+
+With the `shares` of `auto_loader` (see [Several datasets](../guide/datasets.md#several-datasets)),
+every batch holds a fixed number of structures of each dataset. This is done by the order of an
 epoch and by nothing else: the structures go by groups of `batch_size`, `counts[i]` of them
-from the part `i` (see `MixedDataset.order`). The graphs are still built on large batches, which
+from the dataset `i` (see `MixedDataset.order`). The graphs are still built on large batches, which
 are multiples of `batch_size`, and `Structures.split` cuts them in consecutive structures: the
 batches given have the shares asked, at the speed of a plain loader. A sampler which drew each
 batch apart would have built the graphs batch by batch.
@@ -288,11 +292,12 @@ structures kept are copied once.
 `loader.config` says what was chosen, with the reason of each choice and what was measured:
 
 ```{.python notest}
-loader = auto_loader("mp-20", LoaderSet(128, transform=graphs, shuffle=True))
-print(loader.config)
+loader = auto_loader("mp-20", batch_size=128, transform=graphs, shuffle=True)
+print(loader)   # or loader.config, without the first line
 ```
 
 ```text
+AutoLoader: 354 batches of 128 structures, 45229 structures by epoch
 dataset on the GPU, 0 workers
 graphs built by batches of 512 on the device
 - dataset on the GPU: 9 MB is at most 20% of the 7.1 GB free on it
@@ -310,14 +315,14 @@ It is a `LoaderConfig`:
 | Field | Values | |
 |---|---|---|
 | `storage` | `"gpu"`, `"ram"`, `"file"` | where the dataset lives |
-| `loader_batch_size` | a multiple of the `batch_size` of the set | structures of the batches the graphs are built on |
+| `loader_batch_size` | a multiple of the `batch_size` of the loader | structures of the batches the graphs are built on |
 | `num_workers` | | workers of the `DataLoader` |
 | `graphs_on` | `"device"`, `"workers"` | where the transform runs |
 
-The device of the batches is the one given to `auto_loader`, and their size the
-`batch_size` of the set: a config only says how a dataset is loaded. `auto_loader` refuses a
-config which puts the dataset on the GPU without a GPU, or whose `loader_batch_size` is not a
-multiple of the `batch_size` of the set.
+The device of the batches is the one given to `auto_loader`, and their size its
+`batch_size`: a config only says how a dataset is loaded. `auto_loader` refuses a config
+which puts the dataset on the GPU without a GPU, or whose `loader_batch_size` is not a
+multiple of its `batch_size`.
 
 To change a choice, copy the config with the field changed and give it back. Nothing is
 detected nor measured when a config is given:
@@ -331,7 +336,7 @@ config = replace(loader.config, storage="ram")
 # or: smaller batches for the graphs, to use less memory of the GPU
 config = replace(loader.config, loader_batch_size=256)
 
-loader = auto_loader("mp-20", LoaderSet(128, transform=graphs, config=config))
+loader = auto_loader("mp-20", batch_size=128, transform=graphs, config=config)
 ```
 
 A config can also be written whole, to use the same one on every machine:
@@ -447,6 +452,21 @@ their graph and what is built on it, the indices starting again at zero in each 
 large = graphs(dataset[:8192].to("cuda"))     # the graphs of 8,192 structures, built once
 batches = large.split(128)                    # 64 batches of 128, with their graphs
 ```
+
+### Selections without datasets
+
+`dataset.select(pipeline)` gives datasets. It is built on `pipeline.selections(dataset)`,
+which gives the `Selections`: the indices of each output in the dataset, ascending, and the
+nodes which selected them. The same file of selections serves both, see
+[Keeping the selections](../guide/datasets.md#keeping-the-selections).
+
+```{.python notest}
+selections = pipeline.selections(load_dataset("mp-20"))
+selections["train"]                       # the indices of the output train
+selections.selections["train"].steps      # the nodes, from the first one to train
+```
+
+`outputs.indices("train")` and `outputs.selections` give the same from the outputs.
 
 ### Measuring a setup
 

@@ -18,7 +18,7 @@ A transform draws one element per structure of the batch and applies it. Transfo
 with `Compose` and given to the loader of a training:
 
 ```{.python notest}
-from torchms.data import LoaderSet, auto_loader, load_dataset
+from torchms.data import auto_loader, load_dataset
 from torchms.data.augmentation import (
     AtomPermutation,
     AtomTranslation,
@@ -39,7 +39,7 @@ augment = Compose(
 )
 
 # a new draw at each epoch, before the graphs
-loader = auto_loader("mp-20", LoaderSet(128, augment=augment, shuffle=True))
+loader = auto_loader("mp-20", batch_size=128, augment=augment, shuffle=True)
 
 # a few structures to look at
 dataset = load_dataset("mp-20").with_transform(augment)

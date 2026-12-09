@@ -15,11 +15,10 @@ from torchms.data import (
     HDF5Dataset,
     InMemoryDataset,
     LoaderConfig,
-    LoaderSet,
-    Source,
     Structures,
     auto_loader,
     detect_hardware,
+    load_dataset,
 )
 from torchms.data.loader import Keep, Output
 from torchms.data.loader import config as loader_config
@@ -291,7 +290,7 @@ class TestOpenFiles:
     batch with its graphs has dozens of tensors, and several batches are on
     their way: under the soft limit of open files of a shell, often 1024 and
     lower, the loader fails with "RuntimeError: received 0 items of ancdata".
-    auto_loader and Node.select raise the soft limit before they start
+    auto_loader and Node.selections raise the soft limit before they start
     workers; the limit is raised, never lowered, and never above the hard one.
     """
 
@@ -346,16 +345,16 @@ class TestOpenFiles:
         monkeypatch.setattr(Hardware, "allow_open_files", lambda: calls.append(1))
 
         with_workers = LoaderConfig("file", 4, 1, "device")
-        auto_loader(hdf5.hdf5_file, LoaderSet(4, config=with_workers), device="cpu")
+        auto_loader(hdf5.hdf5_file, batch_size=4, config=with_workers, device="cpu")
         assert len(calls) == 1
 
-        Keep(Output("a"), Every()).select(hdf5, cache=False, config=with_workers)
+        Keep(Output("a"), Every()).selections(hdf5, cache=False, config=with_workers)
         assert len(calls) == 2
 
         # no worker, nothing to raise
         without = LoaderConfig("file", 4, 0, "device")
-        auto_loader(hdf5.hdf5_file, LoaderSet(4, config=without), device="cpu")
-        Keep(Output("a"), Every()).select(hdf5, cache=False, config=without)
+        auto_loader(hdf5.hdf5_file, batch_size=4, config=without, device="cpu")
+        Keep(Output("a"), Every()).selections(hdf5, cache=False, config=without)
         assert len(calls) == 2
 
     @pytest.mark.timeout(120)
@@ -363,7 +362,7 @@ class TestOpenFiles:
         """The failure it prevents: workers building graphs, 64 open files allowed."""
         script = textwrap.dedent(f"""
             import resource
-            from torchms.data import LoaderConfig, LoaderSet, auto_loader
+            from torchms.data import LoaderConfig, auto_loader
             from torchms.graph.transforms import AddRadiusGraph, AddTriplets
 
             resource.setrlimit(
@@ -373,11 +372,9 @@ class TestOpenFiles:
             graphs = AddRadiusGraph(3.0, geometry=True)
             loader = auto_loader(
                 {str(hdf5.hdf5_file)!r},
-                LoaderSet(
-                    1,
-                    transform=lambda s: AddTriplets()(graphs(s)),
-                    config=LoaderConfig("file", 1, 4, "workers"),
-                ),
+                batch_size=1,
+                transform=lambda s: AddTriplets()(graphs(s)),
+                config=LoaderConfig("file", 1, 4, "workers"),
                 device="cpu",
             )
             for epoch in range(3):
@@ -431,10 +428,10 @@ class TestSource:
         setattr(hub, "hf_hub_download", download)
         monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
 
-        loader = Loaders.one(Source("mp-20", revision="v1"), batch_size=4, device="cpu")
-        again = Loaders.one("MP_20", batch_size=4, device="cpu")
+        dataset = load_dataset("mp-20", revision="v1")
+        loader = Loaders.one("MP_20", batch_size=4, device="cpu")
 
-        assert len(loader.dataset) == len(again.dataset) == N
+        assert len(dataset) == len(loader.dataset) == N
         assert calls[0] == (
             "materials-toolkits/mp-20",
             "all.hdf5",
@@ -730,13 +727,12 @@ class TestSeveralSources:
 
     def test_crystals_and_molecules(self, hdf5, molecules):
         loader = auto_loader(
-            [hdf5.hdf5_file, Source(molecules, name="molecules")],
-            LoaderSet(
-                6,
-                transform=AddRadiusGraph(3.0),
-                shuffle=True,
-                generator=torch.Generator().manual_seed(0),
-            ),
+            hdf5.hdf5_file,
+            molecules,
+            batch_size=6,
+            transform=AddRadiusGraph(3.0),
+            shuffle=True,
+            generator=torch.Generator().manual_seed(0),
             device="cpu",
         )
 
@@ -760,14 +756,10 @@ class TestSeveralSources:
 
     def test_empty_list(self):
         with pytest.raises(ValueError, match="at least one"):
-            auto_loader([], LoaderSet(4), device="cpu")
+            auto_loader(batch_size=4, device="cpu")
 
     def test_datasets_too_large_for_memory(self, hdf5, monkeypatch):
         monkeypatch.setattr(loader_config, "RAM_SHARE", 0.0)
 
         with pytest.raises(ValueError, match="do not fit"):
-            auto_loader(
-                [Source(hdf5, name="a"), Source(hdf5, name="b")],
-                LoaderSet(4),
-                device="cpu",
-            )
+            auto_loader(hdf5, hdf5, batch_size=4, device="cpu")

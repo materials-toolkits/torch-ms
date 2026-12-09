@@ -3,7 +3,7 @@
 import dataclasses
 import os
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any, Union
+from typing import TYPE_CHECKING, Any, Union
 import logging
 
 import h5py
@@ -15,6 +15,10 @@ from torch.utils.data import Dataset
 from torchms.extras import import_extra
 
 from .batching import Structures
+
+if TYPE_CHECKING:
+    from .loader.node import Node
+    from .loader.outputs import Outputs
 
 logger = logging.getLogger(__name__)
 
@@ -201,6 +205,48 @@ class HDF5Dataset(Dataset):
     ) -> "HDF5Dataset":
         """The same dataset with another transform."""
         return HDF5Dataset(self.hdf5_file, transform, self.indices)
+
+    def select(
+        self,
+        pipeline: "Node | str | os.PathLike",
+        cache: str | os.PathLike | bool = True,
+    ) -> "Outputs":
+        """The outputs of a pipeline of selections, each one a dataset.
+
+        load_dataset(name, select=pipeline) does the same from a name or a
+        path. The selections are computed once, then kept in a JSON file:
+        next to the
+        file of the dataset by default.
+
+        Args:
+            pipeline: The pipeline (torchms.data.loader), or the path of its
+                YAML file (Node.save).
+            cache: The JSON file of the selections. True for the default
+                file, see Selections.default_file, False to compute them at
+                each call.
+
+        Returns:
+            The dataset of each Output of the pipeline, by its name,
+            outputs["train"]: a subset of this dataset, given to auto_loader
+            as it is.
+
+        Examples:
+            >>> import tempfile
+            >>> from torchms.data.loader import Output, Part, Split
+            >>> split = Split(Part(Output("train"), 0.8), Part(Output("val"), 0.2))
+            >>> with tempfile.TemporaryDirectory() as directory:
+            ...     file = os.path.join(directory, "structures.hdf5")
+            ...     HDF5Dataset.from_structures(file, [Structures.water()] * 10)
+            ...     outputs = HDF5Dataset(file).select(split)
+            ...     len(outputs["train"]), len(outputs["val"])
+            (8, 2)
+        """
+        # the loader is built on the datasets, it is imported when it is used
+        from torchms.data.loader.outputs import (  # pylint: disable=import-outside-toplevel
+            Outputs,
+        )
+
+        return Outputs.of(self, pipeline, cache)
 
     def has_pbc(self) -> bool:
         """Whether the file says which structures are periodic.

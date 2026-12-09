@@ -24,10 +24,9 @@ from torchms.data import (
     HDF5Dataset,
     InMemoryDataset,
     LoaderConfig,
-    LoaderSet,
-    Source,
     Structures,
     auto_loader,
+    load_dataset,
 )
 from torchms.data.loader import (
     Branch,
@@ -152,7 +151,7 @@ def dataset(storage, tmp_path, structures):
 
 def run(dataset, pipeline, storage, cache=False):
     """The selections of a pipeline, without file by default."""
-    return pipeline.select(dataset, cache, config=config(storage))
+    return pipeline.selections(dataset, cache, config=config(storage))
 
 
 def pipeline():
@@ -244,7 +243,7 @@ class TestPipeline:
         }
 
     def test_the_configuration_is_detected(self, dataset):
-        selections = pipeline().select(dataset, cache=False)
+        selections = pipeline().selections(dataset, cache=False)
 
         assert selections["six"].tolist() == [18, 24]
 
@@ -310,7 +309,7 @@ class TestCache:
         assert again["six"].tolist() == [18, 24]
 
     def test_the_file_is_next_to_the_dataset_by_default(self, tmp_path, mp20):
-        made = pipeline().select(mp20, config=config("file"))
+        made = pipeline().selections(mp20, config=config("file"))
 
         file = Selections.default_file(mp20, pipeline().digest())
         assert file == str(tmp_path / f"mp-20.selections.{pipeline().digest()}.json")
@@ -318,8 +317,8 @@ class TestCache:
         assert made["six"].tolist() == [18, 24]
 
     def test_one_file_per_pipeline(self, tmp_path, mp20, monkeypatch):
-        pipeline().select(mp20, config=config("file"))
-        five().select(mp20, config=config("file"))
+        pipeline().selections(mp20, config=config("file"))
+        five().selections(mp20, config=config("file"))
 
         assert len(files(tmp_path)) == 2
 
@@ -327,11 +326,11 @@ class TestCache:
         monkeypatch.setattr(Keep, "assign", computed_again)
         monkeypatch.setattr("torchms.data.loader.node.place", computed_again)
 
-        assert pipeline().select(mp20, config=config("file"))["six"].tolist() == [
+        assert pipeline().selections(mp20, config=config("file"))["six"].tolist() == [
             18,
             24,
         ]
-        assert five().select(mp20, config=config("file"))["six"].tolist() == [
+        assert five().selections(mp20, config=config("file"))["six"].tolist() == [
             0,
             5,
             10,
@@ -341,11 +340,11 @@ class TestCache:
         ]
 
     def test_an_edited_pipeline_gets_a_new_file(self, tmp_path, mp20):
-        pipeline().select(mp20, config=config("file"))
+        pipeline().selections(mp20, config=config("file"))
         before = {name: (tmp_path / name).read_text() for name in files(tmp_path)}
 
         edited = dataclasses.replace(pipeline(), condition=Multiple(4))
-        assert edited.select(mp20, config=config("file"))["even"].tolist() == list(
+        assert edited.selections(mp20, config=config("file"))["even"].tolist() == list(
             range(0, N, 4)
         )
 
@@ -500,7 +499,7 @@ class TestCache:
 
 
 class TestDefaultFile:
-    """Where Node.select keeps the selections when it is given no file."""
+    """Where Node.selections keeps the selections when it is given no file."""
 
     @pytest.fixture(autouse=True)
     def cache(self, tmp_path, monkeypatch):
@@ -509,7 +508,7 @@ class TestDefaultFile:
 
     def test_a_subset_has_a_file_of_its_rows(self, tmp_path, mp20, monkeypatch):
         part = mp20.subset([1, 4, 7, 10, 13, 16, 19, 22, 25])
-        made = pipeline().select(part, config=config("file"))
+        made = pipeline().selections(part, config=config("file"))
 
         (name,) = files(tmp_path)
         assert name.startswith("mp-20.rows-") and pipeline().digest() in name
@@ -517,7 +516,7 @@ class TestDefaultFile:
         # the same rows: taken from the file
         monkeypatch.setattr(Keep, "assign", computed_again)
         monkeypatch.setattr(Below, "assign", computed_again)
-        again = pipeline().select(
+        again = pipeline().selections(
             mp20.subset([1, 4, 7, 10, 13, 16, 19, 22, 25]), config=config("file")
         )
         assert again.routes() == made.routes()
@@ -526,15 +525,15 @@ class TestDefaultFile:
 
     def test_a_part_has_a_file_of_its_rows(self, tmp_path, mp20):
         small = Keep(Output("small"), Filter(maximum={"number": 14.0}))
-        part = mp20.subset(small.select(mp20, cache=False)["small"])
-        pipeline().select(part, config=config("file"))
-        pipeline().select(part, config=config("file"))
+        part = mp20.subset(small.selections(mp20, cache=False)["small"])
+        pipeline().selections(part, config=config("file"))
+        pipeline().selections(part, config=config("file"))
 
         assert len(files(tmp_path)) == 1
 
     def test_other_rows_have_another_file(self, tmp_path, mp20):
         for rows in ([0, 1, 2, 3], [0, 1, 2, 4], [3, 2, 1, 0]):
-            pipeline().select(mp20.subset(rows), config=config("file"))
+            pipeline().selections(mp20.subset(rows), config=config("file"))
 
         assert len(files(tmp_path)) == 3
 
@@ -542,7 +541,7 @@ class TestDefaultFile:
         monkeypatch.chdir(tmp_path)
         before = sorted(tmp_path.iterdir())
 
-        made = pipeline().select(InMemoryDataset(structures), config=config("ram"))
+        made = pipeline().selections(InMemoryDataset(structures), config=config("ram"))
 
         assert made["six"].tolist() == [18, 24]
         assert Selections.default_file(InMemoryDataset(structures), "digest") is None
@@ -555,7 +554,7 @@ class TestDefaultFile:
         snapshot.mkdir(parents=True)
         HDF5Dataset.from_structures(snapshot / "all.hdf5", structures)
 
-        pipeline().select(HDF5Dataset(snapshot / "all.hdf5"), config=config("file"))
+        pipeline().selections(HDF5Dataset(snapshot / "all.hdf5"), config=config("file"))
 
         assert files(snapshot) == []
         assert files(cache / "selections" / "org--name" / "abc123") == [
@@ -580,7 +579,7 @@ class TestDefaultFile:
         HDF5Dataset.from_structures(directory / "mp-20.hdf5", structures)
         directory.chmod(0o555)
         try:
-            pipeline().select(
+            pipeline().selections(
                 HDF5Dataset(directory / "mp-20.hdf5"), config=config("file")
             )
         finally:
@@ -591,13 +590,17 @@ class TestDefaultFile:
         assert files(local) == [f"mp-20.selections.{pipeline().digest()}.json"]
 
     def test_a_path_goes_next_to_its_file(self, tmp_path, mp20):
-        made = pipeline().select(tmp_path / "mp-20.hdf5", config=config("file"))
+        made = pipeline().selections(
+            load_dataset(tmp_path / "mp-20.hdf5"), config=config("file")
+        )
 
         assert files(tmp_path) == [f"mp-20.selections.{pipeline().digest()}.json"]
         assert made["six"].tolist() == [18, 24]
 
         # a string too
-        again = pipeline().select(str(tmp_path / "mp-20.hdf5"), config=config("file"))
+        again = pipeline().selections(
+            load_dataset(str(tmp_path / "mp-20.hdf5")), config=config("file")
+        )
         assert again["six"].tolist() == [18, 24]
 
     def test_a_name_is_downloaded_then_kept_in_the_cache(
@@ -616,7 +619,7 @@ class TestDefaultFile:
         fake_hub.hf_hub_download = hf_hub_download
         monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hub)
 
-        made = pipeline().select("mp-20", config=config("file"))
+        made = pipeline().selections(load_dataset("mp-20"), config=config("file"))
 
         assert calls == [("materials-toolkits/mp-20", "all.hdf5", "dataset", {})]
         assert made["six"].tolist() == [18, 24]
@@ -630,7 +633,7 @@ class TestDefaultFile:
 
     def test_an_unknown_name(self):
         with pytest.raises(KeyError, match="unknown dataset"):
-            pipeline().select("nothing", config=config("file"))
+            load_dataset("nothing")
 
 
 class TestKeep:
@@ -1242,7 +1245,7 @@ class TestParts:
                 ),
             ]
         )
-        selections = pipeline().select(together, cache=False)
+        selections = pipeline().selections(together, cache=False)
 
         assert together.subset(selections["six"]).sources == ("a", "b")
 
@@ -1272,28 +1275,27 @@ class TestParts:
         )
 
         loader = auto_loader(
-            [
-                Source(dataset.subset(selections["even"]), name="even"),
-                Source(dataset.subset(selections["odd"]), name="odd"),
-            ],
-            LoaderSet(4),
+            dataset.subset(selections["even"]),
+            dataset.subset(selections["odd"]),
+            batch_size=4,
             device="cpu",
         )
-        assert loader.dataset.sources == ("even", "odd")
+        assert len(loader.dataset.sources) == 2
+        assert len(loader.dataset) == len(dataset)
 
     def test_the_parts_of_a_source_mixed(self, dataset, storage):
         pipeline = Parity((Output("even"), Output("odd"), Output("all")))
+        outputs = dataset.select(pipeline, cache=False)
         loader = auto_loader(
-            Source(dataset, pipeline, name="numbers"),
-            LoaderSet(
-                4,
-                ratio={"numbers/even": 1, "numbers/odd": 3},
-                config=LoaderConfig("ram", 4, 0, "device"),
-            ),
+            outputs["even"],
+            outputs["odd"],
+            batch_size=4,
+            shares=(1, 3),
+            config=LoaderConfig("ram", 4, 0, "device"),
             device="cpu",
         )
 
-        assert loader.dataset.sources == ("numbers/even", "numbers/odd")
+        assert len(loader.dataset.sources) == 2
         for batch in loader:
             assert batch.source.tolist() == [0, 1, 1, 1]
             assert (numbers(batch) % 2 == batch.source).all()

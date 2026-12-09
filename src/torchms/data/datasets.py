@@ -24,10 +24,8 @@ metal-organic frameworks, qm9 and zinc250k organic molecules, which are not
 periodic. They all have the same format and can be loaded together, see
 auto_loader.
 
-The name is all a dataset needs: auto_loader("mp-20", LoaderSet(128)) gives
-its batches,
-and a pipeline of torchms.data.loader selects from it,
-pipeline.select("mp-20"). Both download it on the first call.
+The name is all a dataset needs: load_dataset("mp-20") opens it, downloaded
+on the first call, and auto_loader("mp-20", batch_size=128) gives its batches.
 
 What a dataset was published in, several files, is a property of its
 structures: the part of each structure of mp-20 (train, val, test), whether a
@@ -38,27 +36,26 @@ structure of core-mof. A pipeline gives each one back:
 from torchms.data.loader import Output, StandardSplit
 
 split = StandardSplit(Output("train"), Output("val"), Output("test"))
-train, val = auto_loader(
-    Source("mp-20", split),
-    [LoaderSet(128, parts=["mp-20/train"]), LoaderSet(512, parts=["mp-20/val"])],
-)
+outputs = load_dataset("mp-20", select=split)
+train = auto_loader(outputs["train"], batch_size=128, shuffle=True)
+val = auto_loader(outputs["val"], batch_size=512)
 ```
-
-load_dataset is not needed to train or to select. It is there to look at a
-dataset, its size and some of its structures, and to turn off what is chosen
-for you: a revision or a token of Hugging Face, a transform of your own, your
-own DataLoader. What it loads is given to Node.select as it is, and to
-auto_loader as Source(dataset, name="mp-20").
 """
 
 from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, overload
+
+from torch.utils.data import Dataset as TorchDataset
 
 from torchms.data.hdf5 import HDF5Dataset
 from torchms.data.memory import InMemoryDataset
+
+if TYPE_CHECKING:
+    from torchms.data.loader.node import Node
+    from torchms.data.loader.outputs import Outputs
 
 HUB_URL = "https://huggingface.co/datasets"
 
@@ -252,9 +249,9 @@ def resolve(name: str) -> tuple[str, str]:
     alias = DATASETS[key]
     if file in alias.files:
         raise KeyError(
-            f'{key} is published as one file: "{file}" is given by the pipeline '
-            f'{alias.pipeline(file)}.select("{key}"), see torchms.data.loader '
-            "and the page of the dataset"
+            f'{key} is published as one file: "{file}" is given by a pipeline, '
+            f'load_dataset("{key}", select={alias.pipeline(file)})["{file}"], '
+            "see torchms.data.loader and the page of the dataset"
         )
     if file not in ("", "all"):
         raise KeyError(f'{key} is published as one file, it has no "{file}"')
@@ -273,37 +270,90 @@ def dataset_url(name: str, revision: str = "main") -> str:
     return f"{HUB_URL}/{repo_id}/resolve/{revision}/{filename}"
 
 
-def load_dataset(name: str, **kwargs: Any) -> HDF5Dataset:
-    """Load a published dataset by its name, downloaded on the first call.
+# a published dataset by its name, or the path of an HDF5 file
+DatasetPath = str | os.PathLike
 
-    Not needed to train or to select: auto_loader("mp-20", ...) and
-    pipeline.select("mp-20") take the name. load_dataset is there to look at
-    a dataset (len(dataset), dataset[:4]) and to choose yourself what is
-    otherwise chosen for you: a token of Hugging Face, your own DataLoader
-    (with dataset.with_transform for its transform). The dataset it gives is
-    given to Node.select as it is, and to auto_loader in a Source.
+# what auto_loader is given: one of them, or a dataset
+DatasetLike = DatasetPath | HDF5Dataset | InMemoryDataset
 
-    Every structure of the dataset: the published split of mp-20, the
-    structures of lematerial without their duplicates or a variant of core-mof
-    are given by a pipeline, see torchms.data.datasets.
 
-    Requires huggingface_hub (pip install torchms[hub]).
+@overload
+def load_dataset(
+    source: DatasetPath,
+    *,
+    select: None = None,
+    cache: str | os.PathLike | bool = True,
+    **hub: Any,
+) -> HDF5Dataset: ...
+
+
+@overload
+def load_dataset(
+    source: DatasetPath,
+    *,
+    select: Node | str | os.PathLike,
+    cache: str | os.PathLike | bool = True,
+    **hub: Any,
+) -> Outputs: ...
+
+
+def load_dataset(
+    source: DatasetPath,
+    *,
+    select: Node | str | os.PathLike | None = None,
+    cache: str | os.PathLike | bool = True,
+    **hub: Any,
+) -> HDF5Dataset | Outputs:
+    """A dataset, published or in a file, and the outputs of a pipeline on it.
+
+    A published dataset is downloaded on the first call. Without pipeline,
+    the dataset itself, every structure of it: to look at it (len(dataset),
+    dataset[:4]) or to give it to auto_loader or a DataLoader of your own.
+    With one, its outputs, each one a dataset: the published split of mp-20,
+    the structures of lematerial without their duplicates or a variant of
+    core-mof are given by a pipeline, see the table of the module.
+
+    load_dataset(source, select=pipeline) is load_dataset(source).select(
+    pipeline), see HDF5Dataset.select. A dataset in memory is selected the
+    same way, dataset.select(pipeline).
+
+    Requires huggingface_hub for a published dataset (pip install
+    torchms[hub]).
 
     Args:
-        name: Name of the dataset, see available_datasets.
-        **kwargs: Forwarded to huggingface_hub.hf_hub_download (revision,
-            token, cache_dir, ...).
+        source: Name of a published dataset ("mp-20", see
+            available_datasets) or path of an HDF5 file.
+        select: A pipeline of selections (torchms.data.loader), or the path
+            of its YAML file.
+        cache: The JSON file of the selections, see HDF5Dataset.select.
+        **hub: Forwarded to huggingface_hub.hf_hub_download for a published
+            dataset (revision, token, cache_dir, ...).
+
+    Returns:
+        The dataset without pipeline, the dataset of each Output by its name
+        with one, outputs["train"].
 
     Raises:
-        KeyError: If the dataset is unknown, see resolve.
+        KeyError: If the source is neither a file nor a published dataset.
+        TypeError: If arguments of Hugging Face are given with a file.
+
+    Examples:
+        >>> import tempfile
+        >>> from torchms.data.batching import Structures
+        >>> from torchms.data.loader import Output, Part, Split
+        >>> split = Split(Part(Output("train"), 0.8), Part(Output("val"), 0.2))
+        >>> with tempfile.TemporaryDirectory() as directory:
+        ...     file = os.path.join(directory, "structures.hdf5")
+        ...     HDF5Dataset.from_structures(file, [Structures.water()] * 10)
+        ...     len(load_dataset(file)), len(load_dataset(file, select=split)["val"])
+        (10, 2)
     """
-    repo_id, filename = resolve(name)
-    # a transform is given to the dataset after, dataset.with_transform
-    return HDF5Dataset.from_hub(repo_id, filename, transform=None, **kwargs)
+    dataset = resolve_source(source, **hub)
+    assert isinstance(dataset, HDF5Dataset)
+    if select is None:
+        return dataset
 
-
-# a published dataset by its name, a file or a dataset
-DatasetLike = str | os.PathLike | HDF5Dataset | InMemoryDataset
+    return dataset.select(select, cache)
 
 
 def resolve_source(source: DatasetLike, **hub: Any) -> HDF5Dataset | InMemoryDataset:
@@ -322,31 +372,43 @@ def resolve_source(source: DatasetLike, **hub: Any) -> HDF5Dataset | InMemoryDat
     Raises:
         KeyError: If the source is neither a file nor a published dataset.
         ValueError: If the dataset has a transform.
-        TypeError: If arguments of Hugging Face are given with a file or a
-            dataset, which they would not change.
+        TypeError: If the source is a dataset which reads files at each read
+            (CifDataset, VaspDataset), or if arguments of Hugging Face are
+            given with a file or a dataset, which they would not change.
     """
-    dataset: HDF5Dataset | InMemoryDataset
-
-    is_name = not isinstance(source, (HDF5Dataset, InMemoryDataset)) and not (
-        os.path.isfile(source)
-    )
-    if len(hub) > 0 and not is_name:
+    if isinstance(source, TorchDataset) and not isinstance(
+        source, (HDF5Dataset, InMemoryDataset)
+    ):
         raise TypeError(
-            f"unexpected arguments {sorted(hub)}: the other arguments are given to "
-            "Hugging Face, for a published dataset given by its name"
+            f"a {type(source).__name__} parses its files at each read: write it "
+            'to an HDF5 file once, HDF5Dataset.from_structures("mine.hdf5", '
+            'dataset), then load_dataset("mine.hdf5"), see "Your own structures" '
+            "in the guide"
         )
 
     if isinstance(source, (HDF5Dataset, InMemoryDataset)):
+        if len(hub) > 0:
+            raise TypeError(
+                f"unexpected arguments {sorted(hub)}: the other arguments are "
+                "given to Hugging Face, for a published dataset given by its name"
+            )
         if source.transform is not None:
             raise ValueError(
                 "the dataset has a transform: give it to auto_loader instead, as "
                 "augment or transform, which runs it where it is fastest"
             )
 
-        dataset = source
-    elif os.path.isfile(source):
-        dataset = HDF5Dataset(source)
-    else:
-        dataset = load_dataset(os.fspath(source), **hub)
+        return source
 
-    return dataset
+    if os.path.isfile(source):
+        if len(hub) > 0:
+            raise TypeError(
+                f"unexpected arguments {sorted(hub)}: the other arguments are "
+                "given to Hugging Face, for a published dataset given by its name"
+            )
+
+        return HDF5Dataset(source)
+
+    repo_id, filename = resolve(os.fspath(source))
+    # a transform is given to the dataset after, dataset.with_transform
+    return HDF5Dataset.from_hub(repo_id, filename, transform=None, **hub)

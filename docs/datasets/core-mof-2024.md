@@ -13,14 +13,15 @@ the earlier version of the database.
 | `ncr`, 3, not computation-ready | 1,826 | 849,226 | 10 to 11,696, median 240 |
 
 ```{.python notest}
+from torchms.data import load_dataset
 from torchms.data.loader import Branch, CoreMofVariant, Output
 
 # the file holds the four variants, 4,488 structures: keep one
 variants = Branch(
     CoreMofVariant(Output("asr"), "asr"), CoreMofVariant(Output("ncr"), "ncr")
 )
-selections = variants.select("core-mof-2024")
-selections["asr"], selections["ncr"]   # the indices of each variant
+outputs = load_dataset("core-mof-2024", select=variants)
+outputs["asr"], outputs["ncr"]   # a dataset each
 ```
 
 !!! warning "A MOF is in the file once per variant"
@@ -77,13 +78,12 @@ The three stabilities are `NaN` when the source says `unknown`: 9 structures of 
 The source already removed what it judged unfit from these variants.
 
 ```{.python notest}
-from torchms.data import Filter, LoaderSet, Source, auto_loader
+from torchms.data import Filter, auto_loader, load_dataset
 from torchms.data.loader import CoreMofVariant, Keep, Output
 
 pipeline = CoreMofVariant(Keep(Output("asr"), Filter(max_atoms=500)), "asr")
-loader = auto_loader(
-    Source("core-mof-2024", pipeline), LoaderSet(128, parts=["core-mof-2024/asr"])
-)
+outputs = load_dataset("core-mof-2024", select=pipeline)
+loader = auto_loader(outputs["asr"], batch_size=128)
 ```
 
 | Filter | Keeps, of `asr` / `fsr` / `ion` / `ncr` |

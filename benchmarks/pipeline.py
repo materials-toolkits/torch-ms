@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 """Benchmark of the loaders of a filtered and split dataset, made two ways.
 
-* pipeline: a pipeline of torchms, Keep then Split, given to auto_loader with
-  the file, Source(file, pipeline). Its selections are kept in a file next to
-  the dataset, and read from it after the first time.
+* pipeline: a pipeline of torchms, Keep then Split, load_dataset(file,
+  select=pipeline), whose outputs are given to auto_loader. Its selections are
+  kept in a file next to the dataset, and read from it after the first time.
 * manual: the same Filter applied by hand to batches read from the file, a
   random split by hand, then the parts, dataset.subset(indices), given to
   auto_loader. Nothing is kept: the dataset is read each time.
@@ -35,8 +35,9 @@ import numpy as np
 import torch
 from torch.utils import benchmark
 
-from torchms.data import Filter, HDF5Dataset, LoaderSet, Source, auto_loader
+from torchms.data import Filter, HDF5Dataset, auto_loader, load_dataset
 from torchms.data.datasets import resolve_source
+from torchms.data.memory import InMemoryDataset
 from torchms.data.loader import AutoLoader, Keep, Output, Part, Split
 from torchms.graph.transforms import AddRadiusGraph
 
@@ -48,6 +49,7 @@ READ_BATCH_SIZE = 4096
 NOBLE_GASES = (2, 10, 18, 36, 54, 86)
 
 Loaders = list[AutoLoader]
+Dataset = HDF5Dataset | InMemoryDataset
 
 
 class Benchmark:
@@ -86,17 +88,19 @@ class Benchmark:
             self.file, (dataset[indices[i : i + 1024]] for i in range(0, size, 1024))
         )
 
-    def sets(self, keys: tuple[str, ...]) -> list[LoaderSet]:
-        """The train, val and test sets, of the parts named by keys."""
+    def loaders(self, train: Dataset, val: Dataset, test: Dataset) -> Loaders:
+        """The train, val and test loaders, of the datasets given."""
         batch_size = self.args.batch_size
-        train, val, test = keys
+        options = {
+            "transform": self.transform,
+            "device": self.device,
+            "probe": self.args.probe,
+        }
 
         return [
-            LoaderSet(
-                batch_size, parts=[train], transform=self.transform, shuffle=True
-            ),
-            LoaderSet(4 * batch_size, parts=[val], transform=self.transform),
-            LoaderSet(4 * batch_size, parts=[test], transform=self.transform),
+            auto_loader(train, batch_size=batch_size, shuffle=True, **options),
+            auto_loader(val, batch_size=4 * batch_size, **options),
+            auto_loader(test, batch_size=4 * batch_size, **options),
         ]
 
     def pipeline(self) -> Keep:
@@ -108,18 +112,15 @@ class Benchmark:
 
     def pipeline_parts(self) -> list[torch.Tensor]:
         """Indices of the train, val and test parts, selected by the pipeline."""
-        selections = self.pipeline().select(self.file)
+        outputs = load_dataset(self.file, select=self.pipeline())
 
-        return [selections[part] for part in PARTS]
+        return [outputs.indices(part) for part in PARTS]
 
     def pipeline_loaders(self) -> Loaders:
         """The loaders of the parts selected by the pipeline."""
-        return auto_loader(
-            Source(self.file, self.pipeline(), name="data"),
-            self.sets(tuple(f"data/{part}" for part in PARTS)),
-            device=self.device,
-            probe=self.args.probe,
-        )
+        outputs = load_dataset(self.file, select=self.pipeline())
+
+        return self.loaders(*(outputs[part] for part in PARTS))
 
     def manual_parts(self) -> list[torch.Tensor]:
         """Indices of the train, val and test parts, filtered and split by hand."""
@@ -137,14 +138,8 @@ class Benchmark:
 
     def manual_loaders(self) -> Loaders:
         """The loaders of parts filtered and split by hand."""
-        return auto_loader(
-            [
-                Source(self.dataset.subset(indices), name=part)
-                for part, indices in zip(PARTS, self.manual_parts())
-            ],
-            self.sets(PARTS),
-            device=self.device,
-            probe=self.args.probe,
+        return self.loaders(
+            *(self.dataset.subset(indices) for indices in self.manual_parts())
         )
 
     def forget_selections(self) -> None:
@@ -254,7 +249,8 @@ class Benchmark:
             "# Loaders of a filtered dataset: pipeline or by hand",
             self.setting(),
             "## Times",
-            "The selection is the pipeline, `pipeline.select(file)`, or the "
+            "The selection is the pipeline, `load_dataset(file, select=pipeline)`, "
+            "or the "
             "filter and the split by hand; the loaders are made by "
             "`auto_loader` with it, the selection included. The pipeline reads "
             "its selections from their file after the first time; the manual "

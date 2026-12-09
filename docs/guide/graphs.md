@@ -22,7 +22,7 @@ to [`auto_loader`](datasets.md#training-auto_loader), which builds the graphs of
 while it loads the dataset:
 
 ```{.python notest}
-from torchms.data import LoaderSet, auto_loader
+from torchms.data import auto_loader
 from torchms.data.augmentation import Compose, LatticeRotation
 from torchms.graph.transforms import AddQuadruplets, AddRadiusGraph, AddTriplets
 
@@ -36,12 +36,10 @@ graphs = Compose(
 
 loader = auto_loader(
     "mp-20",
-    LoaderSet(
-        128,
-        transform=graphs,
-        augment=LatticeRotation(),      # augmentations come before the graphs
-        shuffle=True,
-    ),
+    batch_size=128,
+    transform=graphs,
+    augment=LatticeRotation(),      # augmentations come before the graphs
+    shuffle=True,
 )
 
 for structures in loader:               # a Structures batch, on the GPU if there is one

@@ -12,9 +12,9 @@ coordination polymers relaxed with PBE-D3(BJ). It is the database of the
 | With a band gap at HLE17 / HSE06* / HSE06 | 10,756 / 10,811 / 10,810 |
 
 ```{.python notest}
-from torchms.data import LoaderSet, auto_loader
+from torchms.data import auto_loader
 
-loader = auto_loader("qmof", LoaderSet(128, shuffle=True))
+loader = auto_loader("qmof", batch_size=128, shuffle=True)
 ```
 
 ## Labels
@@ -58,11 +58,12 @@ loader = auto_loader("qmof", LoaderSet(128, shuffle=True))
 batches which fit on a GPU.
 
 ```{.python notest}
-from torchms.data import Filter, LoaderSet, Source, auto_loader
+from torchms.data import Filter, auto_loader, load_dataset
 from torchms.data.loader import Keep, Output
 
 pipeline = Keep(Output("small"), Filter(max_atoms=200))
-loader = auto_loader(Source("qmof", pipeline), LoaderSet(128, parts=["qmof/small"]))
+outputs = load_dataset("qmof", select=pipeline)
+loader = auto_loader(outputs["small"], batch_size=128)
 ```
 
 | Filter | Keeps, of 20,372 |

@@ -11,14 +11,14 @@ spherical harmonics, as MACE. It has no pretrained weights, and no model of the 
 | Terms on three atoms and more | products of sums of spherical harmonics |
 
 ```{.python notest}
-from torchms.data import LoaderSet, auto_loader
+from torchms.data import auto_loader
 from torchms.models.layers import EquivariantNetwork, equivariant_network
 
 model = EquivariantNetwork(equivariant_network.Config(correlation=3, radius=5.0)).to("cuda")
 
 # the graph the network reads, built on the GPU for each batch
 loader = auto_loader(
-    "mp-20", LoaderSet(128, transform=model.transform(), shuffle=True), device="cuda"
+    "mp-20", batch_size=128, transform=model.transform(), shuffle=True, device="cuda"
 )
 
 for structures in loader:                  # an epoch

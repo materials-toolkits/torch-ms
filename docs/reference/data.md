@@ -26,11 +26,11 @@
 
 ::: torchms.data.loader.selections
 
+::: torchms.data.loader.outputs
+
 ### Loaders
 
 ::: torchms.data.loader.auto
-
-::: torchms.data.loader.sources
 
 ::: torchms.data.loader.config
 

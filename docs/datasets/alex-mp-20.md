@@ -17,18 +17,14 @@ than their primitive one, of 27 atoms (four) and 60 atoms (one): the dataset has
 atoms per structure, but for them.
 
 ```{.python notest}
-from torchms.data import LoaderSet, Source, auto_loader
+from torchms.data import auto_loader, load_dataset
 from torchms.data.loader import Output, StandardSplit
 
 # the published split, selected from the name: every structure is in one file
 split = StandardSplit(Output("train"), Output("val"))
-train, val = auto_loader(
-    Source("alex-mp-20", split),
-    [
-        LoaderSet(128, parts=["alex-mp-20/train"], shuffle=True),
-        LoaderSet(512, parts=["alex-mp-20/val"]),
-    ],
-)
+outputs = load_dataset("alex-mp-20", select=split)
+train = auto_loader(outputs["train"], batch_size=128, shuffle=True)
+val = auto_loader(outputs["val"], batch_size=512)
 ```
 
 The dataset is one file: each structure has the property `split`, the part its source put it

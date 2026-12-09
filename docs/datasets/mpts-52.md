@@ -14,19 +14,15 @@ crystals and tested on newer ones.
 | total | 40,476 | |
 
 ```{.python notest}
-from torchms.data import LoaderSet, Source, auto_loader
+from torchms.data import auto_loader, load_dataset
 from torchms.data.loader import Output, StandardSplit
 
 # the published split, selected from the name: every structure is in one file
 split = StandardSplit(Output("train"), Output("val"), Output("test"))
-train, val, test = auto_loader(
-    Source("mpts-52", split),
-    [
-        LoaderSet(128, parts=["mpts-52/train"], shuffle=True),
-        LoaderSet(512, parts=["mpts-52/val"]),
-        LoaderSet(512, parts=["mpts-52/test"]),
-    ],
-)
+outputs = load_dataset("mpts-52", select=split)
+train = auto_loader(outputs["train"], batch_size=128, shuffle=True)
+val = auto_loader(outputs["val"], batch_size=512)
+test = auto_loader(outputs["test"], batch_size=512)
 ```
 
 The dataset is one file: each structure has the property `split`, the part its source put it

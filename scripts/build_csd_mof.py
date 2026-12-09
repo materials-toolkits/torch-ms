@@ -15,8 +15,8 @@ checked against its file. Run inside the project environment:
 
     uv run python scripts/build_csd_mof.py path/to/cifs datasets/csd_mof/all.hdf5
 
-The file is then loaded by its path, the source "all":
-auto_loader("datasets/csd_mof/all.hdf5", LoaderSet(...)).
+The file is then loaded by its path:
+auto_loader("datasets/csd_mof/all.hdf5", batch_size=...).
 """
 
 import argparse

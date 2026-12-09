@@ -197,8 +197,7 @@ class StandardSplit(Node):
 
     ```python
     pipeline = StandardSplit(Output("train"), Output("val"), Output("test"))
-    dataset = load_dataset("mp-20")
-    train = dataset.subset(pipeline.select(dataset)["train"])
+    train = load_dataset("mp-20", select=pipeline)["train"]
     ```
 
     Attributes:
@@ -249,8 +248,7 @@ class Unique(Node):
 
     ```python
     pipeline = Unique(Output("unique"))
-    dataset = load_dataset("lematerial")
-    unique = dataset.subset(pipeline.select(dataset)["unique"])
+    unique = load_dataset("lematerial", select=pipeline)["unique"]
     ```
 
     Attributes:
@@ -290,8 +288,7 @@ class CoreMofVariant(Node):
 
     ```python
     pipeline = CoreMofVariant(Output("fsr"), "fsr")
-    dataset = load_dataset("core-mof")
-    fsr = dataset.subset(pipeline.select(dataset)["fsr"])
+    fsr = load_dataset("core-mof", select=pipeline)["fsr"]
     ```
 
     Attributes:

@@ -5,8 +5,11 @@ be redistributed. A script builds a local HDF5 file from each, in the format of 
 datasets, which is then loaded by its path:
 
 ```python
-loader = auto_loader("datasets/zinc20_3d/small.hdf5", LoaderSet(128))
+loader = auto_loader("datasets/zinc20_3d/small.hdf5", batch_size=128)
 ```
+
+Your own CIF or VASP files are converted the same way, see
+[Your own structures](../guide/preprocessing.md).
 
 ## ZINC20, molecules in 3D
 

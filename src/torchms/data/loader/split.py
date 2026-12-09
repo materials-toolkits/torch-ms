@@ -80,7 +80,7 @@ class Split(Node):
 
     The same selection, fractions and seed give the same parts with the same
     version of torch. The selections are kept in their file, see
-    Node.select, to keep them for good.
+    Node.selections, to keep them for good.
 
     Attributes:
         parts: The children with their fractions, in their order: the

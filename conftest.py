@@ -30,8 +30,6 @@ from torchms.data import (
     Filter,
     HDF5Dataset,
     InMemoryDataset,
-    LoaderSet,
-    Source,
     Structures,
     auto_loader,
     load_dataset,
@@ -62,8 +60,6 @@ DOCS_GLOBALS = {
     "Filter": Filter,
     "load_dataset": load_dataset,
     "auto_loader": auto_loader,
-    "LoaderSet": LoaderSet,
-    "Source": Source,
     "parse_cif": parse_cif,
     "Compose": Compose,
     "AddRadiusGraph": AddRadiusGraph,
@@ -83,6 +79,21 @@ PLACEHOLDER_HDF5 = (
     "datasets/zinc20_3d/small.hdf5",
 )
 PLACEHOLDER_CIF = ("file.cif", "structures.cif")
+
+# folders of files the examples read: CIF files, and a calculation of VASP per folder
+PLACEHOLDER_CIF_FOLDER = "cifs"
+PLACEHOLDER_VASP_FOLDER = "calculations"
+POSCAR = """NaCl, rocksalt
+{scaling}
+  0.0 0.5 0.5
+  0.5 0.0 0.5
+  0.5 0.5 0.0
+Na Cl
+1 1
+Direct
+0 0 0
+0.5 0.5 0.5
+"""
 
 # the scripts which run the original codes, in their own environments: they
 # import packages torchms does not depend on (alignn, matgl, mace...)
@@ -126,6 +137,16 @@ def docs_files(tmp_path_factory) -> Path:
 
     for name in PLACEHOLDER_CIF:
         shutil.copy(ROOT / "tests" / "cif" / "triclinic1.cif", directory / name)
+
+    (directory / PLACEHOLDER_CIF_FOLDER).mkdir()
+    for name in ("triclinic1", "triclinic2", "triclinic3", "diamond", "halite"):
+        source = ROOT / "tests" / "cif" / f"{name}.cif"
+        shutil.copy(source, directory / PLACEHOLDER_CIF_FOLDER / source.name)
+
+    for index, scaling in enumerate(("5.50", "5.64", "5.80")):
+        calculation = directory / PLACEHOLDER_VASP_FOLDER / f"nacl-{index}"
+        calculation.mkdir(parents=True)
+        (calculation / "CONTCAR").write_text(POSCAR.format(scaling=scaling))
 
     return directory
 

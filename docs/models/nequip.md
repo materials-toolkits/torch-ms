@@ -24,11 +24,13 @@ repulsion of Ziegler, Biersack and Littmark between the nuclei.
 | Largest difference with the original | 3.3e-6 eV/atom (XL) to 4.9e-6 (S), in single precision |
 
 ```{.python notest}
-from torchms.data import LoaderSet, auto_loader
+from torchms.data import auto_loader
 from torchms.models import NequIP
 
 model = NequIP.from_pretrained(device="cuda")
-loader = auto_loader("mp-20", LoaderSet(128, transform=NequIP.transform()), device="cuda")
+loader = auto_loader(
+    "mp-20", batch_size=128, transform=NequIP.transform(), device="cuda"
+)
 
 for structures in loader:                  # on the GPU, with the graph built there
     energy = model(structures)             # (128,), eV

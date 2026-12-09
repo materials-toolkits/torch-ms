@@ -1,20 +1,22 @@
 """From a dataset to its batches: pipelines of selections, and auto_loader.
 
 A pipeline of nodes says which structures of a dataset are used and how they
-are split; auto_loader gives the batches of its parts, loaded the fastest way
-the hardware allows.
+are split: dataset.select(pipeline) gives its outputs, each one a dataset.
+auto_loader gives the batches of datasets, loaded the fastest way the
+hardware allows.
 
 Named selections
 ----------------
 
 A selection is a set of structures of a dataset: the indices of its structures,
 in ascending order. A pipeline makes several named selections in one call,
-from a published dataset by its name, a file or a dataset, and keeps them.
+one per Output node, and keeps them. dataset.select gives the dataset of each
+one, and load_dataset(..., select=pipeline) does the same from a published
+dataset by its name or from a file.
 
 ```python
-from torchms.data import Filter
-from torchms.data.loader import Keep, LoaderSet, Output, Part, Source, Split, Unique
-from torchms.data.loader import auto_loader
+from torchms.data import Filter, auto_loader, load_dataset
+from torchms.data.loader import Keep, Output, Part, Split, Unique
 
 pipeline = Keep(
     Unique(
@@ -28,15 +30,11 @@ pipeline = Keep(
 )
 
 # computed once, then read from the file of the selections
-selections = pipeline.select("lematerial")
-selections["train"]         # indices of structures of the dataset
-train, val = auto_loader(    # the parts "<source>/<selection>"
-    Source("lematerial", pipeline),
-    [
-        LoaderSet(128, parts=["lematerial/train"]),
-        LoaderSet(512, parts=["lematerial/val"]),
-    ],
-)
+outputs = load_dataset("lematerial", select=pipeline)
+outputs["train"]              # a dataset: a subset of lematerial
+outputs.indices("train")      # its indices in lematerial
+train = auto_loader(outputs["train"], batch_size=128, shuffle=True)
+val = auto_loader(outputs["val"], batch_size=512)
 ```
 
 A pipeline is made of nodes, each one a step of the selections below it: a
@@ -56,7 +54,8 @@ The nodes are:
   properties;
 * StandardSplit, Unique, CoreMofVariant: the published files of a dataset
   (see "Published files" below);
-* Output: no child, names the selection given to it, which Node.select returns.
+* Output: no child, names the selection given to it, which dataset.select
+  gives as a dataset.
 
 Conditions and nodes: what Keep keeps is a condition, a frozen dataclass
 called on the structures of a batch which gives the mask of the structures
@@ -79,7 +78,7 @@ The published split of mp-20, after the same filter for every part:
 pipeline = Keep(
     StandardSplit(Output("train"), Output("val"), Output("test")), Filter(max_atoms=12)
 )
-selections = pipeline.select("mp-20")
+outputs = load_dataset("mp-20", select=pipeline)
 ```
 
 The pipeline is computed node by node: a node goes through all the structures
@@ -87,8 +86,8 @@ of its selection before its children are computed. The structures are read as
 auto_loader reads them (see LoaderConfig): the dataset is put once on the GPU
 or in RAM if it fits there, read from its file by workers otherwise.
 
-Composition of indices: every selection holds positions in the dataset given
-to Node.select. assign only gives masks, one column per structure of the
+Composition of indices: every selection holds positions in the dataset
+selected. assign only gives masks, one column per structure of the
 selection of the node in its order; Node.evaluate turns them into positions in
 the selection and composes them with it, as indices[local]. A node never sees
 nor composes indices, so a node deep in the pipeline is written as if it were
@@ -135,11 +134,12 @@ names: load trusted files only.
 Loaders
 -------
 
-auto_loader takes sources, a dataset with its pipeline (Source), and sets, a
-loader each (LoaderSet): see torchms.data.loader.auto. It detects the hardware
-(hardware), chooses where the datasets live and the size of the batches the
-graphs are built on (config), and gives the batches on the device with their
-graphs (on_device).
+auto_loader takes datasets and makes one loader: see torchms.data.loader.auto.
+Several datasets are one after the other, or mixed in fixed shares of every
+batch, auto_loader(a, b, batch_size=128, shares=(0.5, 0.5)). It detects the
+hardware (hardware), chooses where the datasets live and the size of the
+batches the graphs are built on (config), and gives the batches on the device
+with their graphs (on_device).
 
 The modules of the package:
 
@@ -147,7 +147,7 @@ The modules of the package:
 * split: Split;
 * property: ByProperty, and StandardSplit, Unique and CoreMofVariant;
 * selections: Selection and Selections, the selections and their file;
-* sources: Source and LoaderSet, what auto_loader is given;
+* outputs: Outputs, the outputs of a pipeline as datasets;
 * auto: auto_loader and AutoLoader;
 * config: LoaderConfig, how a dataset is loaded, and the rules choosing it;
 * hardware: Hardware, the CPU cores, the RAM and the GPU detected;
@@ -160,6 +160,7 @@ from torchms.data.loader.config import LoaderConfig
 from torchms.data.loader.hardware import Hardware, detect_hardware
 from torchms.data.loader.node import Branch, Keep, Node, Output
 from torchms.data.loader.on_device import OnDevice
+from torchms.data.loader.outputs import Outputs
 from torchms.data.loader.property import (
     ByProperty,
     Case,
@@ -168,7 +169,6 @@ from torchms.data.loader.property import (
     Unique,
 )
 from torchms.data.loader.selections import Selection, Selections
-from torchms.data.loader.sources import LoaderSet, Source
 from torchms.data.loader.split import Part, Split
 
 __all__ = [
@@ -180,14 +180,13 @@ __all__ = [
     "Hardware",
     "Keep",
     "LoaderConfig",
-    "LoaderSet",
     "Node",
     "OnDevice",
     "Output",
+    "Outputs",
     "Part",
     "Selection",
     "Selections",
-    "Source",
     "Split",
     "StandardSplit",
     "Unique",

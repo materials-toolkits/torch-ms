@@ -5,7 +5,7 @@ import dataclasses
 import math
 import os
 from collections.abc import Callable, Iterator, Sequence
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 import torch.nn.functional as F
@@ -13,6 +13,10 @@ from torch.utils.data import Dataset
 
 from .batching import Structures
 from .hdf5 import PROPERTIES_GROUP, HDF5Dataset, Indices
+
+if TYPE_CHECKING:
+    from .loader.node import Node
+    from .loader.outputs import Outputs
 
 # when an epoch of datasets mixed in fixed shares ends
 Epoch = Literal["shortest", "longest"]
@@ -38,8 +42,8 @@ class InMemoryDataset(Dataset):
         transform: Optional transform applied to each batch of structures.
         sources: Name of each dataset the structures come from, by the value
             of Structures.source. Their position by default, "0" for a
-            dataset alone. Given by concat and from_hdf5: the names of the
-            datasets combined by auto_loader are the ones of their Source.
+            dataset alone. Given by concat and from_hdf5: the file of a
+            dataset read from one.
 
     Examples:
         >>> structures = [Structures.diamond(), Structures.zincblende()] * 2
@@ -144,7 +148,7 @@ class InMemoryDataset(Dataset):
     ) -> "InMemoryDataset":
         """One dataset with the structures of several, one after the other.
 
-        What auto_loader builds a set of several sources with.
+        What auto_loader builds a loader of several datasets with.
 
         The datasets can hold crystals, molecules, or both: shuffled batches
         of the result mix them. It has every property of the datasets, NaN for
@@ -220,6 +224,46 @@ class InMemoryDataset(Dataset):
         other.transform = transform
 
         return other
+
+    def select(
+        self,
+        pipeline: "Node | str | os.PathLike",
+        cache: str | os.PathLike | bool = True,
+    ) -> "Outputs":
+        """The outputs of a pipeline of selections, each one a dataset.
+
+        load_dataset(name, select=pipeline) does the same from a name or a
+        path. The selections are computed once, then kept in a JSON file:
+        a dataset in
+        memory has no file of its own, its selections are kept only in a file
+        given as cache.
+
+        Args:
+            pipeline: The pipeline (torchms.data.loader), or the path of its
+                YAML file (Node.save).
+            cache: The JSON file of the selections. True for the default
+                file, see Selections.default_file, False to compute them at
+                each call.
+
+        Returns:
+            The dataset of each Output of the pipeline, by its name,
+            outputs["train"]: a subset of this dataset, given to auto_loader
+            as it is.
+
+        Examples:
+            >>> from torchms.data.loader import Output, Part, Split
+            >>> dataset = InMemoryDataset(Structures.collate([Structures.water()] * 10))
+            >>> split = Split(Part(Output("train"), 0.8), Part(Output("val"), 0.2))
+            >>> outputs = dataset.select(split, cache=False)
+            >>> len(outputs["train"]), len(outputs["val"])
+            (8, 2)
+        """
+        # the loader is built on the datasets, it is imported when it is used
+        from torchms.data.loader.outputs import (  # pylint: disable=import-outside-toplevel
+            Outputs,
+        )
+
+        return Outputs.of(self, pipeline, cache)
 
     def subset(self, indices: Indices) -> "InMemoryDataset":
         """Dataset of some of the structures, copied.
@@ -342,8 +386,8 @@ class MixedDataset(InMemoryDataset):
     In a group the structures are in the order of the datasets: the ones of
     the first dataset, then the ones of the second.
 
-    Made by MixedDataset.of, which is what auto_loader mixes the sources of
-    a set with.
+    Made by MixedDataset.of, which is what auto_loader mixes datasets given
+    with shares with.
 
     Attributes:
         sizes: Number of structures of each dataset.
@@ -465,6 +509,61 @@ class MixedDataset(InMemoryDataset):
 
         return super().batches(batch_size, shuffle, drop_last, generator)
 
+    @staticmethod
+    def counts_of(shares: Sequence[float | int], batch_size: int) -> tuple[int, ...]:
+        """Number of structures of each dataset in a batch, from their shares.
+
+        Fractions are shared out by largest remainder, so that they sum to
+        batch_size.
+
+        Args:
+            shares: Fractions summing to 1, or numbers of structures summing
+                to batch_size.
+            batch_size: Number of structures of a batch.
+
+        Raises:
+            ValueError: If a share is not positive, if the numbers do not sum
+                to batch_size or the fractions to 1, or if a dataset has no
+                structure in a batch.
+
+        Examples:
+            >>> MixedDataset.counts_of([0.33, 0.33, 0.34], 100)
+            (33, 33, 34)
+            >>> MixedDataset.counts_of([96, 32], 128)
+            (96, 32)
+        """
+        for share in shares:
+            if isinstance(share, bool) or not share > 0:
+                raise ValueError(f"a share is positive, not {share}")
+
+        if all(isinstance(share, int) for share in shares):
+            counts = [int(share) for share in shares]
+            if sum(counts) != batch_size:
+                raise ValueError(
+                    f"the numbers of structures of the shares, {counts}, must sum "
+                    f"to the batch size, {batch_size}"
+                )
+        else:
+            if not math.isclose(sum(shares), 1.0, abs_tol=1e-6):
+                raise ValueError(
+                    f"the fractions of the shares, {list(shares)}, must sum to 1"
+                )
+            parts = [share * batch_size for share in shares]
+            counts = [math.floor(part) for part in parts]
+            # the structures left go to the largest remainders
+            order = sorted(range(len(parts)), key=lambda i: counts[i] - parts[i])
+            for index in order[: batch_size - sum(counts)]:
+                counts[index] += 1
+
+        for position, count in enumerate(counts):
+            if count < 1:
+                raise ValueError(
+                    f"the dataset {position} has no structure in a batch of "
+                    f"{batch_size}: give it a larger share"
+                )
+
+        return tuple(counts)
+
     @classmethod
     def of(
         cls,
@@ -493,8 +592,8 @@ class MixedDataset(InMemoryDataset):
             transform: Optional transform applied to each batch of structures.
 
         Returns:
-            The mixed dataset, read with batches. auto_loader builds it for a
-            LoaderSet with counts.
+            The mixed dataset, read with batches. auto_loader builds it for
+            datasets given with shares, see counts.
 
         Examples:
             One crystal and two molecules per batch of 3: three batches, until

@@ -43,14 +43,14 @@ for i, (e, above) in enumerate(zip(energy, above_hull)):
 | understand the batch format | [Structures](guide/structures.md) |
 | keep some structures of a dataset | [Keeping structures](guide/datasets.md#keeping-structures-keep-and-conditions) |
 | make a training, a validation and a test set | [Splitting](guide/datasets.md#splitting-split) |
-| train on crystals and molecules together | [Several datasets and sets](guide/datasets.md#several-datasets-and-sets) |
-| balance datasets of different sizes | [A fixed share of each part](guide/datasets.md#a-fixed-share-of-each-part-in-every-batch) |
+| train on crystals and molecules together | [Several datasets](guide/datasets.md#several-datasets) |
+| balance datasets of different sizes | [A fixed share of each dataset](guide/datasets.md#a-fixed-share-of-each-dataset-in-every-batch) |
 | augment the structures of a dataset | [Data augmentation](guide/augmentation.md) |
 | build neighbour graphs | [Graphs](guide/graphs.md) |
 | run a pretrained model, or build one with angles or products | [Using models](guide/models.md) |
 | know what a model is and how it was checked | [Models](models/index.md) |
 | know if a crystal is stable | [Energy above the hull](guide/energy.md) |
-| convert your own CIF files | [Preprocessing your own data](guide/preprocessing.md) |
+| train on your own CIF or VASP files | [Your own structures](guide/preprocessing.md) |
 | know what is in a dataset and what to watch for | [Datasets](datasets/index.md) |
 | understand a design choice | [Design notes](design/batching.md) |
 

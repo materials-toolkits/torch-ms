@@ -53,11 +53,12 @@ Nothing is removed from the files. A good default for each dataset, with what it
 page of each dataset has the others and what they keep.
 
 ```{.python notest}
-from torchms.data import Filter, LoaderSet, Source, auto_loader
+from torchms.data import Filter, auto_loader, load_dataset
 from torchms.data.loader import Keep, Output
 
 pipeline = Keep(Output("kept"), Filter(equal={"uncharacterized": 0}))
-loader = auto_loader(Source("qm9", pipeline), LoaderSet(128, parts=["qm9/kept"]))
+outputs = load_dataset("qm9", select=pipeline)
+loader = auto_loader(outputs["kept"], batch_size=128)
 ```
 
 | Dataset | Recommended filter | Keeps | Why |

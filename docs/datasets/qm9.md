@@ -13,9 +13,9 @@ crystals**: `pbc` is `False` and `x` holds positions in Å, see
 | Flagged `uncharacterized` | 3,054 |
 
 ```{.python notest}
-from torchms.data import LoaderSet, auto_loader
+from torchms.data import auto_loader
 
-loader = auto_loader("qm9", LoaderSet(128, shuffle=True))
+loader = auto_loader("qm9", batch_size=128, shuffle=True)
 ```
 
 ## Labels
@@ -68,11 +68,12 @@ the unit of the source.
 as most papers do.
 
 ```{.python notest}
-from torchms.data import Filter, LoaderSet, Source, auto_loader
+from torchms.data import Filter, auto_loader, load_dataset
 from torchms.data.loader import Keep, Output
 
 pipeline = Keep(Output("characterized"), Filter(equal={"uncharacterized": 0}))
-loader = auto_loader(Source("qm9", pipeline), LoaderSet(128, parts=["qm9/characterized"]))
+outputs = load_dataset("qm9", select=pipeline)
+loader = auto_loader(outputs["characterized"], batch_size=128)
 ```
 
 | Filter | Keeps, of 133,885 |

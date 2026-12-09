@@ -11,19 +11,15 @@ from the AIRSS carbon data of C. J. Pickard (2020).
 | total | 10,153 |
 
 ```{.python notest}
-from torchms.data import LoaderSet, Source, auto_loader
+from torchms.data import auto_loader, load_dataset
 from torchms.data.loader import Output, StandardSplit
 
 # the published split, selected from the name: every structure is in one file
 split = StandardSplit(Output("train"), Output("val"), Output("test"))
-train, val, test = auto_loader(
-    Source("carbon-24", split),
-    [
-        LoaderSet(128, parts=["carbon-24/train"], shuffle=True),
-        LoaderSet(512, parts=["carbon-24/val"]),
-        LoaderSet(512, parts=["carbon-24/test"]),
-    ],
-)
+outputs = load_dataset("carbon-24", select=split)
+train = auto_loader(outputs["train"], batch_size=128, shuffle=True)
+val = auto_loader(outputs["val"], batch_size=512)
+test = auto_loader(outputs["test"], batch_size=512)
 ```
 
 The dataset is one file: each structure has the property `split`, the part its source put it

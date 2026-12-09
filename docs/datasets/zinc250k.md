@@ -17,9 +17,9 @@ holds positions in Å, see [Periodicity](../design/periodicity.md).
 | Elements | H, C, N, O, F, P, S, Cl, Br, I |
 
 ```{.python notest}
-from torchms.data import LoaderSet, auto_loader
+from torchms.data import auto_loader
 
-loader = auto_loader("zinc250k", LoaderSet(128, shuffle=True))
+loader = auto_loader("zinc250k", batch_size=128, shuffle=True)
 ```
 
 !!! note "ZINC and redistribution"
@@ -66,13 +66,12 @@ The four labels (`total_energy`, `band_gap`, ...) are `NaN`.
 **Recommended**: the molecules whose relaxation converged, which is all of them but two.
 
 ```{.python notest}
-from torchms.data import Filter, LoaderSet, Source, auto_loader
+from torchms.data import Filter, auto_loader, load_dataset
 from torchms.data.loader import Keep, Output
 
 pipeline = Keep(Output("converged"), Filter(equal={"mmff_converged": 1}))
-loader = auto_loader(
-    Source("zinc250k", pipeline), LoaderSet(128, parts=["zinc250k/converged"])
-)
+outputs = load_dataset("zinc250k", select=pipeline)
+loader = auto_loader(outputs["converged"], batch_size=128)
 ```
 
 | Filter | Keeps, of 249,427 |

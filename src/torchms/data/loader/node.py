@@ -23,7 +23,6 @@ from torch.utils.data import DataLoader
 
 from torchms.config import InvalidConfig, _build
 from torchms.data.batching import Structures
-from torchms.data.datasets import DatasetLike, resolve_source
 from torchms.data.loader.config import LoaderConfig, detect_config, place
 from torchms.data.loader.hardware import Hardware, detect_hardware
 from torchms.data.loader.selections import Dataset, Selection, Selections
@@ -85,7 +84,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
 
         Args:
             structures: The structures of a batch, on the device of the
-                configuration of Node.select.
+                configuration of Node.selections.
 
         Returns:
             One row per child: True where a structure goes to the child, on
@@ -151,7 +150,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         """Dispatch the structures of the selection to the children, with assign.
 
         Args:
-            dataset: The dataset given to Node.select, where config puts it.
+            dataset: The dataset given to Node.selections, where config puts it.
             config: How the dataset is read.
             device: Device of the batches given to assign.
             selection: The selection of the node.
@@ -209,7 +208,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         """Selections named below the node, computed recursively.
 
         Args:
-            dataset: The dataset given to Node.select, where config puts it.
+            dataset: The dataset given to Node.selections, where config puts it.
             config: How the dataset is read.
             device: Device of the batches given to assign.
             selection: The selection given to the node.
@@ -232,14 +231,17 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
 
         return results
 
-    def select(
+    def selections(
         self,
-        source: DatasetLike,
+        dataset: Dataset,
         cache: str | os.PathLike | bool = True,
         *,
         config: LoaderConfig | None = None,
     ) -> Selections:
         """Make the selections of the pipeline which starts at this node.
+
+        What dataset.select is built on: it gives the outputs as datasets,
+        this gives their indices, see Outputs.
 
         The selections are kept in a JSON file of the pipeline, next to the
         file of the dataset by default (see Selections.default_file), and not
@@ -252,11 +254,10 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         there is one.
 
         Args:
-            source: Name of a published dataset ("mp-20"), path of an HDF5
-                file, or a dataset: one of load_dataset, for a revision of a
-                published dataset for instance, or a part made by another
-                pipeline. The transform of a dataset is not applied to the
-                structures given to the nodes.
+            dataset: The dataset to select: a published one opened by
+                load_dataset, a file opened by HDF5Dataset, a dataset in
+                memory or an output of another pipeline. Its transform is not
+                applied to the structures given to the nodes.
             cache: The JSON file of the selections. True for the default
                 file of the dataset, see Selections.default_file, False to
                 compute without file.
@@ -266,21 +267,13 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
 
         Returns:
             The selections named in the pipeline, by name: the indices of the
-            structures of each one in the dataset. dataset.subset gives its
-            part, selections["train"] for instance.
+            structures of each one in the dataset.
 
         Raises:
-            KeyError: If the source is neither a file nor a published dataset.
             ValueError: If two selections have the same name, if a node does
                 not give one row per child, or if the file of the selections is
                 the one of another pipeline or of a dataset of another size.
         """
-        dataset: Dataset
-        if isinstance(source, (str, os.PathLike)):
-            dataset = resolve_source(source)
-        else:
-            dataset = source
-
         plain = dataset.with_transform(None)
         num_structures = len(plain)
 
@@ -374,7 +367,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         The file is the code which runs: a change of the file changes the
         version, a commit or a change of another file does not. "unknown"
         for a module without file, a notebook or code run from stdin: its
-        selections are computed again at each call, see select.
+        selections are computed again at each call, see selections.
 
         Args:
             module: Name of a module, imported.
@@ -717,8 +710,8 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
 class Output(Node):
     """An output of the pipeline: names the selection given to it.
 
-    Node.select returns the selection by this name, and auto_loader gives it as
-    the part "<source>/<name>". An output has no child.
+    dataset.select(pipeline) gives the dataset of the selection by this name,
+    outputs["train"], see Outputs. An output has no child.
 
     Examples:
         >>> Output("train").routes()

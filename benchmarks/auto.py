@@ -18,7 +18,7 @@ from dataclasses import replace
 import torch
 from torch.utils.data import DataLoader
 
-from torchms.data import LoaderSet, OnDevice, Structures, auto_loader
+from torchms.data import OnDevice, Structures, auto_loader
 from torchms.data.loader.config import MAX_WORKERS
 from torchms.data.augmentation import Compose
 from torchms.graph.transforms import AddQuadruplets, AddRadiusGraph, AddTriplets
@@ -76,7 +76,7 @@ def main() -> None:
     for name, chain in chains().items():
         start = time.perf_counter()
         loader = auto_loader(
-            args.source, LoaderSet(args.batch_size, transform=chain, shuffle=True)
+            args.source, batch_size=args.batch_size, transform=chain, shuffle=True
         )
         setup = time.perf_counter() - start
         config, hardware = loader.config, loader.hardware
@@ -100,9 +100,10 @@ def main() -> None:
         for storage, forced_config in forced.items():
             loader = auto_loader(
                 args.source,
-                LoaderSet(
-                    args.batch_size, transform=chain, shuffle=True, config=forced_config
-                ),
+                batch_size=args.batch_size,
+                transform=chain,
+                shuffle=True,
+                config=forced_config,
             )
             label = f"same, dataset forced to {storage}"
             if storage == config.storage:
@@ -118,7 +119,7 @@ def main() -> None:
             loader_batch_size=args.batch_size,
         )
         plain = auto_loader(
-            args.source, LoaderSet(args.batch_size, shuffle=True, config=plain_config)
+            args.source, batch_size=args.batch_size, shuffle=True, config=plain_config
         )
         assert isinstance(plain.loader, DataLoader)
         rows.append(
