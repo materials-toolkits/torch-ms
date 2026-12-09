@@ -70,7 +70,7 @@ cache. `load_dataset(name, select=pipeline)` gives a dataset per `Output` of the
 
 ```python
 from torchms.data import Filter, auto_loader, load_dataset
-from torchms.data.loader import Keep, Output, Part, Split, StandardSplit
+from torchms.data.loader import Keep, Output, Split, StandardSplit
 
 # the published training set of MP-20
 mp20 = StandardSplit(Output("train"), Output("val"), Output("test"))
@@ -78,10 +78,7 @@ mp20 = StandardSplit(Output("train"), Output("val"), Output("test"))
 # QM9 without its uncharacterized molecules, split at random
 qm9 = Keep(
     Split(
-        Part(Output("train"), 0.8),
-        Part(Output("val"), 0.1),
-        Part(Output("test"), 0.1),
-        seed=0,
+        Output("train"), Output("val"), Output("test"), ratios=(0.8, 0.1, 0.1), seed=0
     ),
     Filter(equal={"uncharacterized": 0}),
 )

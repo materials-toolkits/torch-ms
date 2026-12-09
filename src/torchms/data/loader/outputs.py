@@ -29,10 +29,10 @@ class Outputs(Mapping[str, Dataset]):
 
     Examples:
         >>> from torchms.data.batching import Structures
-        >>> from torchms.data.loader import Output, Part, Split
+        >>> from torchms.data.loader import Output, Split
         >>> from torchms.data.memory import InMemoryDataset
         >>> dataset = InMemoryDataset(Structures.collate([Structures.water()] * 10))
-        >>> split = Split(Part(Output("train"), 0.8), Part(Output("test"), 0.2))
+        >>> split = Split(Output("train"), Output("test"), ratios=(0.8, 0.2))
         >>> outputs = dataset.select(split, cache=False)
         >>> list(outputs), len(outputs["train"]), outputs.indices("test")
         (['train', 'test'], 8, tensor([2, 6]))

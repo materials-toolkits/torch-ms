@@ -7,7 +7,7 @@ From a name to the batches of a training, in the order of this page:
 
 ```{.python notest}
 from torchms.data import Filter, auto_loader, load_dataset
-from torchms.data.loader import Keep, Output, Part, Split, Unique
+from torchms.data.loader import Keep, Output, Split, Unique
 from torchms.graph.transforms import AddRadiusGraph
 
 # 1. a pipeline of selections: without the failed calculations, one structure per group of
@@ -15,10 +15,7 @@ from torchms.graph.transforms import AddRadiusGraph
 pipeline = Keep(
     Unique(
         Split(
-            Part(Output("train"), 0.8),
-            Part(Output("val"), 0.1),
-            Part(Output("test"), 0.1),
-            seed=0,
+            Output("train"), Output("val"), Output("test"), ratios=(0.8, 0.1, 0.1), seed=0
         )
     ),
     Filter(maximum={"total_energy": 0.0}),
@@ -100,14 +97,11 @@ and giving a part of it to each of its children; an `Output` names the selection
 
 ```{.python notest}
 from torchms.data import Filter, load_dataset
-from torchms.data.loader import Keep, Output, Part, Split
+from torchms.data.loader import Keep, Output, Split
 
 pipeline = Keep(
     Split(
-        Part(Output("train"), 0.8),
-        Part(Output("val"), 0.1),
-        Part(Output("test"), 0.1),
-        seed=0,
+        Output("train"), Output("val"), Output("test"), ratios=(0.8, 0.1, 0.1), seed=0
     ),
     Filter(equal={"uncharacterized": 0}),
 )
@@ -129,15 +123,15 @@ selected again.
 | Node | Gives its children |
 |---|---|
 | `Keep(child, condition)` | one child: the structures which pass the condition |
-| `Split(Part(child, fraction), ..., seed=0)` | a random part of the selection to each child, of its fraction |
+| `Split(child, ..., ratios=(ratio, ...), seed=0)` | a random part of the selection to each child, of its ratio |
 | `StandardSplit(train, val, test)` | the published split of a benchmark, see [Published files](#published-files) |
 | `Unique(child)`, `CoreMofVariant(child, variant)` | one child: the structures without their duplicates, of a variant of CoRE MOF, see [Published files](#published-files) |
 | `ByProperty(name, Case(child, value), ...)` | each structure to the child of the value of one of its properties |
 | `Branch(child, ...)` | the whole selection to every child: to name a selection and cut it again |
 | `Output(name)` | no child: names the selection, the dataset of `outputs[name]` |
 
-A node takes its children first, then its settings. A child which has a setting of its own,
-its share of a `Split` or its value of a `ByProperty`, is given with it, in a `Part` or a
+A node takes its children first, then its settings. The ratios of a `Split` are one per
+child, in their order, and sum to 1. A child of a `ByProperty` is given with its value, in a
 `Case`.
 
 The selections are computed once and kept in a file, see
@@ -210,10 +204,7 @@ tracked like the one of the nodes: when it changes, the selections are computed 
 
 ```{.python notest}
 split = Split(
-    Part(Output("train"), 0.8),
-    Part(Output("val"), 0.1),
-    Part(Output("test"), 0.1),
-    seed=0,
+    Output("train"), Output("val"), Output("test"), ratios=(0.8, 0.1, 0.1), seed=0
 )
 ```
 
@@ -268,11 +259,9 @@ torchms.data.loader.node.Keep:
     torchms.data.loader.property.Unique:
       child:
         torchms.data.loader.split.Split:
+          ratios: [0.8, 0.1, 0.1]
           seed: 0
-          parts:
-            - {node: train, fraction: 0.8}
-            - {node: val, fraction: 0.1}
-            - {node: test, fraction: 0.1}
+          nodes: [train, val, test]
 ```
 
 Loading a pipeline imports the modules it names: load trusted files only.
@@ -287,11 +276,9 @@ torchms.data.loader.node.Keep:
       max_atoms: 64
   child:
     torchms.data.loader.split.Split:
+      ratios: [0.8, 0.1, 0.1]
       seed: 0
-      parts:
-        - {node: train, fraction: 0.8}
-        - {node: val, fraction: 0.1}
-        - {node: test, fraction: 0.1}
+      nodes: [train, val, test]
 ```
 
 ```{.python notest}
@@ -358,13 +345,13 @@ made):
 
 ```{.python notest}
 from torchms.data import load_dataset
-from torchms.data.loader import Output, Part, Split, Unique
+from torchms.data.loader import Output, Split, Unique
 
 unique = Unique(Output("unique"))
 len(load_dataset("lematerial", select=unique)["unique"])    # 4,927,038 of 5,335,299
 
 # without duplicates, then split at random: a duplicate is never on both sides
-pipeline = Unique(Split(Part(Output("train"), 0.9), Part(Output("val"), 0.1), seed=0))
+pipeline = Unique(Split(Output("train"), Output("val"), ratios=(0.9, 0.1), seed=0))
 ```
 
 ### A variant of CoRE MOF: `CoreMofVariant(child, variant)`
@@ -484,16 +471,13 @@ of your own:
 ```{.python notest}
 from torchms.data import Filter, auto_loader, load_dataset
 from torchms.data.augmentation import LatticeRotation
-from torchms.data.loader import Keep, Output, Part, Split, StandardSplit
+from torchms.data.loader import Keep, Output, Split, StandardSplit
 from torchms.graph.transforms import AddRadiusGraph
 
 split = StandardSplit(Output("train"), Output("val"), Output("test"))
 clean = Keep(
     Split(
-        Part(Output("train"), 0.8),
-        Part(Output("val"), 0.1),
-        Part(Output("test"), 0.1),
-        seed=0,
+        Output("train"), Output("val"), Output("test"), ratios=(0.8, 0.1, 0.1), seed=0
     ),
     Filter(equal={"uncharacterized": 0}),
 )

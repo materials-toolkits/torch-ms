@@ -16,15 +16,11 @@ dataset by its name or from a file.
 
 ```python
 from torchms.data import Filter, auto_loader, load_dataset
-from torchms.data.loader import Keep, Output, Part, Split, Unique
+from torchms.data.loader import Keep, Output, Split, Unique
 
 pipeline = Keep(
     Unique(
-        Split(
-            Part(Output("train"), 0.8),
-            Part(Output("val"), 0.1),
-            Part(Output("test"), 0.1),
-        )
+        Split(Output("train"), Output("val"), Output("test"), ratios=(0.8, 0.1, 0.1))
     ),
     Filter(max_atoms=64),
 )
@@ -120,11 +116,9 @@ torchms.data.loader.node.Keep:
       nodes:
         - filtered
         - torchms.data.loader.split.Split:
+            ratios: [0.8, 0.1, 0.1]
             seed: 0
-            parts:
-              - {node: train, fraction: 0.8}
-              - {node: val, fraction: 0.1}
-              - {node: test, fraction: 0.1}
+            nodes: [train, val, test]
 ```
 
 The path of a class exported by this package, torchms.data.loader.Split
@@ -177,7 +171,7 @@ from torchms.data.loader.property import (
     Unique,
 )
 from torchms.data.loader.selections import Selection, Selections
-from torchms.data.loader.split import Part, Split
+from torchms.data.loader.split import Split
 
 __all__ = [
     "AutoLoader",
@@ -195,7 +189,6 @@ __all__ = [
     "OnDevice",
     "Output",
     "Outputs",
-    "Part",
     "Selection",
     "Selections",
     "Split",

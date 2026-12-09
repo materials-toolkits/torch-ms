@@ -36,7 +36,6 @@ from torchms.data.loader import (
     Keep,
     Node,
     Output,
-    Part,
     Selection,
     Selections,
     Split,
@@ -901,10 +900,7 @@ def split_of(fractions, seed=0, names=None):
     """A Split of fractions, its outputs named by their positions by default."""
     names = names or [str(index) for index in range(len(fractions))]
 
-    return Split(
-        *(Part(Output(name), fraction) for name, fraction in zip(names, fractions)),
-        seed=seed,
-    )
+    return Split(*(Output(name) for name in names), ratios=fractions, seed=seed)
 
 
 def train_val_test(fractions=(0.8, 0.1, 0.1), seed=0):
@@ -972,7 +968,7 @@ class TestSplit:
     @pytest.mark.parametrize(
         "fractions, message",
         [
-            ((), "must have parts"),
+            ((), "must have children"),
             ((1.5, -0.5), "positive"),
             ((1.0, 0.0), "positive"),
             ((0.5, 0.4), "sum to 1"),
@@ -983,9 +979,13 @@ class TestSplit:
         with pytest.raises(ValueError, match=message):
             split_of(fractions)
 
-    def test_each_child_with_its_fraction(self):
-        with pytest.raises(TypeError, match=r"Part\(node, fraction\)"):
-            Split(Output("train"), Output("test"))
+    def test_one_ratio_per_child(self):
+        with pytest.raises(ValueError, match="2 children, 3 ratios"):
+            Split(Output("train"), Output("test"), ratios=(0.5, 0.25, 0.25))
+        with pytest.raises(TypeError, match="ratios of a split are a sequence"):
+            Split(Output("train"), ratios=1.0)
+        with pytest.raises(TypeError, match="missing 1 required keyword"):
+            Split(Output("train"), Output("test"))  # pylint: disable=missing-kwoa
 
     def test_the_key_of_the_parts(self):
         """The key saved with the selections: a file of selections stays valid."""
@@ -999,27 +999,29 @@ class TestSplit:
 
         assert yaml.safe_load(file.read_text()) == {
             "torchms.data.loader.split.Split": {
+                "ratios": [0.8, 0.1, 0.1],
                 "seed": 3,
-                "parts": [
-                    {"node": "train", "fraction": 0.8},
-                    {"node": "val", "fraction": 0.1},
-                    {"node": "test", "fraction": 0.1},
-                ],
+                "nodes": ["train", "val", "test"],
             }
         }
         assert Node.load(file) == train_val_test(seed=3)
 
     def test_a_loaded_split_is_checked(self):
-        parts = [{"node": "a", "fraction": 0.5}, {"node": "b", "fraction": 0.4}]
+        def split(**settings):
+            return Node.from_mapping({"torchms.data.loader.Split": settings})
 
         with pytest.raises(InvalidConfig, match="sum to 1"):
-            Node.from_mapping({"torchms.data.loader.Split": {"parts": parts}})
+            split(nodes=["a", "b"], ratios=[0.5, 0.4])
+        with pytest.raises(InvalidConfig, match="2 children, 1 ratios"):
+            split(nodes=["a", "b"], ratios=[1.0])
+        with pytest.raises(InvalidConfig, match=r"missing fields \['ratios'\]"):
+            split(nodes=["a", "b"])
         with pytest.raises(
-            InvalidConfig, match=r"parts\[1\]. must be a node and a fraction"
+            InvalidConfig, match=r'"pipeline.ratios\[1\]" must be float'
         ):
-            Node.from_mapping(
-                {"torchms.data.loader.Split": {"parts": [parts[0], {"node": "b"}]}}
-            )
+            split(nodes=["a", "b"], ratios=[0.5, "half"])
+        with pytest.raises(InvalidConfig, match=r"unknown fields \['parts'\]"):
+            split(parts=[{"node": "a", "fraction": 1.0}])
 
 
 @pytest.fixture

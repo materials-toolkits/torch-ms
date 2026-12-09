@@ -19,7 +19,6 @@ from torchms.data.loader import (
     LoaderSettings,
     Node,
     Output,
-    Part,
     Split,
     Take,
 )
@@ -36,7 +35,7 @@ def every(loader) -> list[int]:
 
 
 def split() -> Split:
-    return Split(Part(Output("train"), 0.75), Part(Output("val"), 0.25), seed=0)
+    return Split(Output("train"), Output("val"), ratios=(0.75, 0.25), seed=0)
 
 
 @pytest.fixture
@@ -67,10 +66,9 @@ def write(tmp_path, files, loaders: str) -> str:
             source: {crystals}
             select:
               torchms.data.loader.Split:
+                ratios: [0.75, 0.25]
                 seed: 0
-                parts:
-                  - {{node: train, fraction: 0.75}}
-                  - {{node: val, fraction: 0.25}}
+                nodes: [train, val]
           molecules:
             source: {molecules}
         """) + textwrap.dedent(loaders)

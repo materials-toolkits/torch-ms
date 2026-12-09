@@ -18,7 +18,7 @@ import argparse
 import torch
 
 from torchms.data import Filter, auto_loader, load_dataset
-from torchms.data.loader import Branch, Keep, Output, Part, Split, StandardSplit
+from torchms.data.loader import Branch, Keep, Output, Split, StandardSplit
 from torchms.graph.transforms import AddRadiusGraph
 
 NOBLE_GASES = (2, 10, 18, 36, 54, 86)
@@ -42,9 +42,10 @@ lematerial = Keep(
     Branch(
         Keep(
             Split(
-                Part(Output("train"), 0.8),
-                Part(Output("val"), 0.1),
-                Part(Output("test"), 0.1),
+                Output("train"),
+                Output("val"),
+                Output("test"),
+                ratios=(0.8, 0.1, 0.1),
                 seed=0,
             ),
             Filter(max_atoms=args.max_atoms),

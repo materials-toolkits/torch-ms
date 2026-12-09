@@ -251,9 +251,9 @@ class InMemoryDataset(Dataset):
             as it is.
 
         Examples:
-            >>> from torchms.data.loader import Output, Part, Split
+            >>> from torchms.data.loader import Output, Split
             >>> dataset = InMemoryDataset(Structures.collate([Structures.water()] * 10))
-            >>> split = Split(Part(Output("train"), 0.8), Part(Output("val"), 0.2))
+            >>> split = Split(Output("train"), Output("val"), ratios=(0.8, 0.2))
             >>> outputs = dataset.select(split, cache=False)
             >>> len(outputs["train"]), len(outputs["val"])
             (8, 2)

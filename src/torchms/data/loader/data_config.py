@@ -248,8 +248,8 @@ class DataConfig:
         loaders: The loaders, by name, in the order they are made.
 
     Examples:
-        >>> from torchms.data.loader import Output, Part, Split
-        >>> split = Split(Part(Output("train"), 0.8), Part(Output("val"), 0.2))
+        >>> from torchms.data.loader import Output, Split
+        >>> split = Split(Output("train"), Output("val"), ratios=(0.8, 0.2))
         >>> config = DataConfig(
         ...     {"mine": DatasetConfig("mine.hdf5", split)},
         ...     {"train": LoaderSettings(128, (Take("mine", "train"),))},

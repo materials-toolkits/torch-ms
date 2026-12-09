@@ -14,7 +14,7 @@ from torchms.data import (
     load_dataset,
 )
 from torchms.data.loader import config as loader_config
-from torchms.data.loader import Keep, Output, Part, Split
+from torchms.data.loader import Keep, Output, Split
 from torchms.data.memory import MixedDataset
 from torchms.graph.transforms import AddRadiusGraph
 
@@ -251,7 +251,7 @@ class TestAutoLoader:
         """Half of the crystals, half of the molecules, one crystal for three molecules."""
         odd = load_dataset(files[0], select=Keep(Output("odd"), Odd()))
         half = load_dataset(
-            files[1], select=Split(Part(Output("half"), 0.5), Part(Output("rest"), 0.5))
+            files[1], select=Split(Output("half"), Output("rest"), ratios=(0.5, 0.5))
         )
         loader = auto_loader(
             odd["odd"],

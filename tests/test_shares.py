@@ -16,7 +16,7 @@ from torchms.data import (
     auto_loader,
     load_dataset,
 )
-from torchms.data.loader import Node, Output, Outputs, Part, Split
+from torchms.data.loader import Node, Output, Outputs, Split
 from torchms.data.loader import auto as auto_module
 from torchms.data.memory import MixedDataset
 
@@ -29,10 +29,7 @@ def numbers(structures: Structures) -> list[int]:
 
 def train_val_test() -> Split:
     return Split(
-        Part(Output("train"), 0.5),
-        Part(Output("val"), 0.25),
-        Part(Output("test"), 0.25),
-        seed=0,
+        Output("train"), Output("val"), Output("test"), ratios=(0.5, 0.25, 0.25), seed=0
     )
 
 

@@ -11,11 +11,9 @@ datasets:
             max_atoms: 64
         child:
           torchms.data.loader.Split:
+            ratios: [0.8, 0.1, 0.1]
             seed: 0
-            parts:
-              - {node: train, fraction: 0.8}
-              - {node: val, fraction: 0.1}
-              - {node: test, fraction: 0.1}
+            nodes: [train, val, test]
 loaders:
   train:
     batch_size: 128

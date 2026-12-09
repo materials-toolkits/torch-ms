@@ -16,7 +16,7 @@ from torchms.data import (
 )
 from torchms.data import hdf5 as hdf5_module
 from torchms.data.loader.config import dataset_size
-from torchms.data.loader import Keep, Output, Part, Split
+from torchms.data.loader import Keep, Output, Split
 
 N = 40
 
@@ -263,7 +263,7 @@ class TestSameEverywhere:
         # a split of what a Keep kept: indices of the part
         crystals = kept(dataset, Filter(periodic=True))
         expected = kept(hdf5, Filter(periodic=True))
-        split = Split(Part(Output("a"), 0.6), Part(Output("b"), 0.4), seed=1)
+        split = Split(Output("a"), Output("b"), ratios=(0.6, 0.4), seed=1)
         selections = split.selections(expected, cache=False)
 
         for name in selections.names():

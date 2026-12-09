@@ -46,8 +46,8 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
 
     A node keeps its children in its own fields, given first to its
     constructor, and gives them by the property children: a field child for
-    one child (Keep), nodes for several (Branch), or each child with a setting
-    of its own (Part of Split, Case of ByProperty). A node of your own does
+    one child (Keep), nodes for several (Branch, Split), or each child with a
+    setting of its own (Case of ByProperty). A node of your own does
     the same, with repr=False on the field, and its fields child and nodes are
     read as nodes from YAML (see from_mapping):
 
@@ -441,7 +441,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
     def plain(value: Any) -> Any:
         """A setting of a node as YAML writes it: tuples become lists.
 
-        A node, a Part or a Case is written by its to_mapping. Another
+        A node or a Case is written by its to_mapping. Another
         dataclass, the condition of a Keep, is written as the import path of
         its class with the settings which differ from their defaults.
 
@@ -492,8 +492,8 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
 
     @staticmethod
     def holds_nodes(value: Any) -> bool:
-        """Whether a field holds children: a node, a Part or a Case, or a tuple
-        of them.
+        """Whether a field holds children: a node or a Case, or a tuple of
+        them.
 
         Examples:
             >>> Node.holds_nodes((Output("a"), Output("b"))), Node.holds_nodes(0.5)

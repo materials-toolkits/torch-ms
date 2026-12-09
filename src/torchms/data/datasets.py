@@ -340,8 +340,8 @@ def load_dataset(
     Examples:
         >>> import tempfile
         >>> from torchms.data.batching import Structures
-        >>> from torchms.data.loader import Output, Part, Split
-        >>> split = Split(Part(Output("train"), 0.8), Part(Output("val"), 0.2))
+        >>> from torchms.data.loader import Output, Split
+        >>> split = Split(Output("train"), Output("val"), ratios=(0.8, 0.2))
         >>> with tempfile.TemporaryDirectory() as directory:
         ...     file = os.path.join(directory, "structures.hdf5")
         ...     HDF5Dataset.from_structures(file, [Structures.water()] * 10)

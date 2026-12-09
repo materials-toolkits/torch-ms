@@ -38,14 +38,14 @@ error, for three reasons:
 from torch.utils.data import DataLoader
 
 from torchms.data import CifDataset, HDF5Dataset, auto_loader, load_dataset
-from torchms.data.loader import Output, Part, Split
+from torchms.data.loader import Output, Split
 
 # 1. every *.cif of the folder, not of its subfolders, parsed once in 4 processes
 cifs = CifDataset("cifs/")
 HDF5Dataset.from_structures("mine.hdf5", DataLoader(cifs, batch_size=256, num_workers=4))
 
 # 2. selected, then loaded, as a published dataset
-split = Split(Part(Output("train"), 0.8), Part(Output("val"), 0.2), seed=0)
+split = Split(Output("train"), Output("val"), ratios=(0.8, 0.2), seed=0)
 outputs = load_dataset("mine.hdf5", select=split)
 train = auto_loader(outputs["train"], batch_size=128, shuffle=True)
 ```
@@ -123,12 +123,12 @@ Structures built in Python, or a few hundred files parsed in a second, need no f
 from pathlib import Path
 
 from torchms.data import InMemoryDataset, Structures, auto_loader, parse_cif
-from torchms.data.loader import Output, Part, Split
+from torchms.data.loader import Output, Split
 
 texts = [path.read_text() for path in sorted(Path("cifs").glob("*.cif"))]
 dataset = InMemoryDataset(Structures.collate([parse_cif(text) for text in texts]))
 
-split = Split(Part(Output("train"), 0.8), Part(Output("val"), 0.2), seed=0)
+split = Split(Output("train"), Output("val"), ratios=(0.8, 0.2), seed=0)
 outputs = dataset.select(split, cache="mine.selections.json")
 train = auto_loader(outputs["train"], batch_size=128, shuffle=True)
 ```

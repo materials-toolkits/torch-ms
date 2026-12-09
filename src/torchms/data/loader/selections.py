@@ -79,9 +79,9 @@ class Selections:
 
         Examples:
             >>> from torchms.data.batching import Structures
-            >>> from torchms.data.loader import Output, Part, Split
+            >>> from torchms.data.loader import Output, Split
             >>> dataset = InMemoryDataset(Structures.collate([Structures.water()] * 10))
-            >>> split = Split(Part(Output("train"), 0.8), Part(Output("test"), 0.2))
+            >>> split = Split(Output("train"), Output("test"), ratios=(0.8, 0.2))
             >>> selections = split.selections(dataset, cache=False)
             >>> selections["test"]
             tensor([2, 6])
