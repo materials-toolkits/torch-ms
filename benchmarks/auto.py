@@ -5,8 +5,9 @@ For a dataset and two chains of graph transforms, prints the configuration
 auto_loader detects, then the structures per second it gives, against the same
 loader with each storage forced, and against a plain DataLoader.
 
-    uv run python benchmarks/auto.py datasets/mp_20/train.hdf5
-    uv run python benchmarks/auto.py mp-20
+    uv run python benchmarks/auto.py
+    uv run python benchmarks/auto.py --source mp-20
+    uv run python benchmarks/auto.py --source datasets/mp_20/all.hdf5
 """
 
 import argparse
@@ -63,7 +64,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("source", help="HDF5 file, or name of a published dataset")
+    parser.add_argument("--source", default="mp-20", help="HDF5 file, or name of a published dataset")
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--seconds", type=float, default=8.0, help="per measure")
     args = parser.parse_args()
