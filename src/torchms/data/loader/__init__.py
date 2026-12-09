@@ -149,6 +149,8 @@ The modules of the package:
 * selections: Selection and Selections, the selections and their file;
 * outputs: Outputs, the outputs of a pipeline as datasets;
 * auto: auto_loader and AutoLoader;
+* data_config: DataConfig, the datasets and the loaders of a training in one
+  YAML file;
 * config: LoaderConfig, how a dataset is loaded, and the rules choosing it;
 * hardware: Hardware, the CPU cores, the RAM and the GPU detected;
 * on_device: OnDevice, a loader whose batches are moved to a device and
@@ -157,6 +159,12 @@ The modules of the package:
 
 from torchms.data.loader.auto import AutoLoader, auto_loader
 from torchms.data.loader.config import LoaderConfig
+from torchms.data.loader.data_config import (
+    DataConfig,
+    DatasetConfig,
+    LoaderSettings,
+    Take,
+)
 from torchms.data.loader.hardware import Hardware, detect_hardware
 from torchms.data.loader.node import Branch, Keep, Node, Output
 from torchms.data.loader.on_device import OnDevice
@@ -177,9 +185,12 @@ __all__ = [
     "ByProperty",
     "Case",
     "CoreMofVariant",
+    "DataConfig",
+    "DatasetConfig",
     "Hardware",
     "Keep",
     "LoaderConfig",
+    "LoaderSettings",
     "Node",
     "OnDevice",
     "Output",
@@ -189,6 +200,7 @@ __all__ = [
     "Selections",
     "Split",
     "StandardSplit",
+    "Take",
     "Unique",
     "auto_loader",
     "detect_hardware",

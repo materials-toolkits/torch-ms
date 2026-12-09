@@ -34,6 +34,8 @@
 
 ::: torchms.data.loader.config
 
+::: torchms.data.loader.data_config
+
 ::: torchms.data.loader.hardware
 
 ::: torchms.data.loader.on_device

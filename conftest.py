@@ -27,6 +27,7 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 from torchms.data import (
+    DataConfig,
     Filter,
     HDF5Dataset,
     InMemoryDataset,
@@ -58,6 +59,7 @@ DOCS_GLOBALS = {
     "HDF5Dataset": HDF5Dataset,
     "InMemoryDataset": InMemoryDataset,
     "Filter": Filter,
+    "DataConfig": DataConfig,
     "load_dataset": load_dataset,
     "auto_loader": auto_loader,
     "parse_cif": parse_cif,

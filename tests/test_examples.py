@@ -13,7 +13,7 @@ EXAMPLES = Path(__file__).parents[1] / "examples"
 
 
 def test_from_file(monkeypatch, capsys):
-    """The loaders of example structures, selected by pipeline.yaml."""
+    """The loaders of example structures, from train.yaml."""
     script = EXAMPLES / "pipeline" / "from_file.py"
     monkeypatch.setattr(sys, "argv", [str(script), "--device", "cpu", "--epochs", "1"])
 

@@ -7,6 +7,7 @@ from .filters import Filter
 from .hdf5 import HDF5Dataset
 from .loader import (
     AutoLoader,
+    DataConfig,
     Hardware,
     LoaderConfig,
     OnDevice,
@@ -18,6 +19,7 @@ from .vasp import VaspDataset, parse_poscar
 
 __all__ = [
     "AutoLoader",
+    "DataConfig",
     "Hardware",
     "LoaderConfig",
     "auto_loader",

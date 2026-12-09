@@ -1,0 +1,28 @@
+# The data of a training: an HDF5 file, selected by its pipeline, and two
+# loaders. Read by DataConfig.load("train.yaml"), written by config.save.
+datasets:
+  data:
+    source: my_structures.hdf5
+    # at most 64 atoms, then split at random
+    select:
+      torchms.data.loader.Keep:
+        condition:
+          torchms.data.Filter:
+            max_atoms: 64
+        child:
+          torchms.data.loader.Split:
+            seed: 0
+            parts:
+              - {node: train, fraction: 0.8}
+              - {node: val, fraction: 0.1}
+              - {node: test, fraction: 0.1}
+loaders:
+  train:
+    batch_size: 128
+    shuffle: true
+    datasets:
+      - {dataset: data, output: train}
+  val:
+    batch_size: 512
+    datasets:
+      - {dataset: data, output: val}

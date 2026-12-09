@@ -306,9 +306,8 @@ val = auto_loader(outputs["val"], batch_size=512, transform=AddRadiusGraph(5.0))
 ```
 
 The selections are kept next to the file, in `my_structures.selections.<digest>.json`: a
-changed pipeline has another digest, and its selections are computed again. The script
-[`examples/pipeline/from_file.py`](https://github.com/materials-toolkits/torch-ms/blob/main/examples/pipeline/from_file.py)
-runs this example, on your file or on example structures.
+changed pipeline has another digest, and its selections are computed again. The pipeline and the loaders can also be written in one file, read by `DataConfig`: see
+[From a configuration file](#from-a-configuration-file).
 
 ## Published files
 
@@ -563,29 +562,79 @@ call.
 
 ### From a configuration file
 
-Pipelines are written in YAML (see [Pipelines in YAML](#pipelines-in-yaml)), and the settings
-of the loaders are plain values but for the transforms and the augmentations:
+`DataConfig` reads the data of a training from one YAML file: the datasets, each with its
+pipeline written in place, then the loaders, each with the outputs it takes.
 
 ```yaml
-dataset: mp-20
-pipeline: pipelines/mp20.yaml
+datasets:
+  mp20:                         # a name of yours, used by the loaders
+    source: mp-20               # a published name, or the path of an HDF5 file
+    select:                     # the pipeline, as pipeline.save writes it
+      torchms.data.loader.StandardSplit:
+        nodes: [train, val, test]
+  qm9:
+    source: qm9                 # no select: every structure, the output "all"
+
 loaders:
-  train: {batch_size: 128, shuffle: true}
-  val: {batch_size: 512}
+  train:
+    batch_size: 128
+    shuffle: true
+    datasets:                   # a dataset above, one of its outputs, its share
+      - {dataset: mp20, output: train, share: 0.75}
+      - {dataset: qm9, share: 0.25}
+  val:
+    batch_size: 512
+    datasets:
+      - {dataset: mp20, output: val}
 ```
 
 ```{.python notest}
-config = yaml.safe_load(open("train.yaml"))
-outputs = load_dataset(config["dataset"], select=config["pipeline"])
-graphs = AddRadiusGraph(5.0)
-
-loaders = {
-    name: auto_loader(outputs[name], **options, transform=graphs)
-    for name, options in config["loaders"].items()
-}
+config = DataConfig.load("train.yaml")
+loaders = config.make_loaders(transform=AddRadiusGraph(5.0))
+train, val = loaders["train"], loaders["val"]
 ```
 
-The pipeline files are the ones `pipeline.save("pipelines/mp20.yaml")` writes.
+| Key | What it is |
+|---|---|
+| `datasets.<name>.source` | the argument of `load_dataset`: a published name or a path |
+| `datasets.<name>.select` | the pipeline, [as YAML writes it](#pipelines-in-yaml). Without it, the output `all` |
+| `datasets.<name>.revision` | the revision of a published dataset |
+| `loaders.<name>.datasets` | the outputs given to `auto_loader`: `dataset`, `output` and `share` |
+| `loaders.<name>.batch_size`, `shuffle`, `drop_last`, `epoch` | the arguments of `auto_loader` |
+
+- **A pipeline is written once, under its dataset.** Every loader that takes an output of it
+  shares the same selection, so `train` and `val` can't overlap. Each dataset is selected
+  once, and its selections are kept next to its file.
+- **Shares:** give every dataset of a loader a share, to mix them in fixed shares of every
+  batch, or give none, to take them one after the other.
+- **Order:** the loaders are made in the order of the file, the training loader first. It
+  is placed first, while the most memory is free.
+- **Objects stay in Python.** The transform, the augmentations, the generator, the device
+  and `probe` are given to `make_loaders`, not written in the file. A transform is an
+  object, the graphs of a model for instance, and the device belongs to the machine.
+- **Errors at load time.** `DataConfig.load` checks the file before anything is downloaded,
+  and raises `InvalidConfig` with the path of what is wrong: an unknown field, an unknown
+  dataset, an output its pipeline doesn't have
+  (`"loaders.train.datasets[0].output": the dataset "mp20" has no output "tset"`), shares
+  that don't sum to 1, or shares on some datasets only.
+- **Loading a file imports the modules** its pipelines name: load trusted files only.
+
+A configuration built in Python is written by `config.save("train.yaml")`:
+
+```python
+from torchms.data.loader import DatasetConfig, LoaderSettings, Output, StandardSplit, Take
+
+split = StandardSplit(Output("train"), Output("val"), Output("test"))
+config = DataConfig(
+    {"mine": DatasetConfig("my_structures.hdf5", split)},
+    {"train": LoaderSettings(128, (Take("mine", "train"),), shuffle=True)},
+)
+config.save("train.yaml")
+assert DataConfig.load("train.yaml") == config
+```
+
+[`examples/pipeline/from_file.py`](https://github.com/materials-toolkits/torch-ms/blob/main/examples/pipeline/from_file.py)
+reads [`train.yaml`](https://github.com/materials-toolkits/torch-ms/blob/main/examples/pipeline/train.yaml).
 
 ## `load_dataset`: looking at a dataset, configuring it yourself
 
