@@ -264,10 +264,21 @@ class DataConfig:
     loaders: Mapping[str, LoaderSettings]
 
     def __post_init__(self):
-        self.check()
+        DataConfig.checked(self.datasets, self.loaders)
 
-    def check(self) -> None:
+    @staticmethod
+    def checked(
+        datasets: Mapping[str, DatasetConfig],
+        loaders: Mapping[str, LoaderSettings],
+        where: str = "",
+    ) -> None:
         """Refuse what makes no loader, before a dataset is read.
+
+        Args:
+            datasets: The datasets of a configuration.
+            loaders: Its loaders.
+            where: Path of the configuration in its file, for the errors: the
+                section of a file of hyperparameters, see load.
 
         Raises:
             InvalidConfig: If there is no loader, if a loader takes no
@@ -276,32 +287,36 @@ class DataConfig:
                 not, if its shares make no batch (see MixedDataset.counts_of)
                 or if its epoch is unknown.
         """
-        if len(self.loaders) == 0:
-            raise InvalidConfig('"loaders" must have at least one loader')
+        prefix = f"{where}." if where else ""
+        if len(loaders) == 0:
+            raise InvalidConfig(f'"{prefix}loaders" must have at least one loader')
 
-        for name, settings in self.loaders.items():
-            where = f"loaders.{name}.datasets"
+        for name, settings in loaders.items():
+            location = f"{prefix}loaders.{name}"
             if len(settings.datasets) == 0:
-                raise InvalidConfig(f'"{where}" must have at least one dataset')
+                raise InvalidConfig(
+                    f'"{location}.datasets" must have at least one dataset'
+                )
 
             for index, take in enumerate(settings.datasets):
-                if take.dataset not in self.datasets:
+                if take.dataset not in datasets:
                     raise InvalidConfig(
-                        f'"{where}[{index}].dataset": unknown dataset '
-                        f'"{take.dataset}", must be one of {list(self.datasets)}'
+                        f'"{location}.datasets[{index}].dataset": unknown dataset '
+                        f'"{take.dataset}", must be one of {list(datasets)}'
                     )
-                outputs = self.datasets[take.dataset].outputs()
+                outputs = datasets[take.dataset].outputs()
                 if take.output not in outputs:
                     raise InvalidConfig(
-                        f'"{where}[{index}].output": the dataset "{take.dataset}" '
-                        f'has no output "{take.output}", must be one of {outputs}'
+                        f'"{location}.datasets[{index}].output": the dataset '
+                        f'"{take.dataset}" has no output "{take.output}", must be '
+                        f"one of {outputs}"
                     )
 
             given = [take.share is not None for take in settings.datasets]
             if any(given) and not all(given):
                 raise InvalidConfig(
-                    f'"{where}": every dataset has a share, mixed in fixed shares, '
-                    "or none, one after the other"
+                    f'"{location}.datasets": every dataset has a share, mixed in '
+                    "fixed shares, or none, one after the other"
                 )
 
             shares = settings.shares()
@@ -309,27 +324,66 @@ class DataConfig:
                 try:
                     MixedDataset.counts_of(shares, settings.batch_size)
                 except ValueError as error:
-                    raise InvalidConfig(f'"{where}": {error}') from error
+                    raise InvalidConfig(f'"{location}.datasets": {error}') from error
 
             if settings.epoch not in EPOCHS:
                 raise InvalidConfig(
-                    f'"loaders.{name}.epoch" must be one of {list(EPOCHS)}, '
+                    f'"{location}.epoch" must be one of {list(EPOCHS)}, '
                     f'not "{settings.epoch}"'
                 )
 
     @classmethod
-    def load(cls, file: str | os.PathLike) -> DataConfig:
-        """Read a configuration from a YAML file.
+    def load(cls, file: str | os.PathLike, section: str | None = None) -> DataConfig:
+        """Read a configuration from a YAML file, or from one of its sections.
 
         Loading it imports the modules its pipelines name: load trusted
         files only.
 
+        Args:
+            file: The YAML file.
+            section: The section of the file which is the configuration, in a
+                file of hyperparameters which has others, the model and the
+                optimizer for instance. Nested sections are joined by dots,
+                "training.data". The whole file by default.
+
         Raises:
-            InvalidConfig: If the file is not a configuration, with the path
-                of what is wrong in it.
+            InvalidConfig: If the file has no such section, or if it is not a
+                configuration, with the path of what is wrong in the file.
+
+        Examples:
+            >>> import tempfile, os
+            >>> text = "\\n".join([
+            ...     "model: {hidden: 64}",
+            ...     "data:",
+            ...     "  datasets: {mine: {source: mine.hdf5}}",
+            ...     "  loaders: {train: {batch_size: 8, datasets: [{dataset: mine}]}}",
+            ... ])
+            >>> with tempfile.TemporaryDirectory() as directory:
+            ...     path = os.path.join(directory, "hyperparameters.yaml")
+            ...     with open(path, "w", encoding="utf-8") as file:
+            ...         _ = file.write(text)
+            ...     config = DataConfig.load(path, section="data")
+            >>> config.loaders["train"].datasets
+            (Take(dataset='mine', output='all', share=None),)
         """
         with open(file, "r", encoding="utf-8") as source:
-            return cls.from_mapping(yaml.safe_load(source))
+            value = yaml.safe_load(source)
+
+        if section is None:
+            return cls.from_mapping(value)
+
+        found = value
+        names = section.split(".")
+        for depth, name in enumerate(names):
+            if not isinstance(found, Mapping) or name not in found:
+                where = ".".join(names[:depth]) or "the file"
+                raise InvalidConfig(
+                    f'no section "{section}" in {os.fspath(file)}: '
+                    f'"{name}" is not in {where}'
+                )
+            found = found[name]
+
+        return cls.from_mapping(found, section)
 
     def save(self, file: str | os.PathLike) -> None:
         """Write the configuration to a YAML file, read back by load."""
@@ -350,50 +404,58 @@ class DataConfig:
         }
 
     @classmethod
-    def from_mapping(cls, value: Any) -> DataConfig:
+    def from_mapping(cls, value: Any, where: str = "") -> DataConfig:
         """A configuration from what YAML reads, see to_mapping.
+
+        Args:
+            value: What YAML reads.
+            where: Path of the configuration in its file, for the errors: the
+                section of a file of hyperparameters, see load.
 
         Raises:
             InvalidConfig: If a field is unknown, missing or of another type,
                 with its path in the file.
         """
+        named = f'"{where}"' if where else "the configuration"
+        prefix = f"{where}." if where else ""
         if not isinstance(value, Mapping):
-            raise InvalidConfig("the configuration must be a section")
+            raise InvalidConfig(f"{named} must be a section")
 
         unknown = sorted(set(value) - {"datasets", "loaders"})
         if unknown:
-            raise InvalidConfig(f"unknown fields {unknown} in the configuration")
+            raise InvalidConfig(f"unknown fields {unknown} in {named}")
         missing = sorted({"datasets", "loaders"} - set(value))
         if missing:
-            raise InvalidConfig(f"missing fields {missing} in the configuration")
+            raise InvalidConfig(f"missing fields {missing} in {named}")
 
-        datasets = DataConfig.names_of(value["datasets"], "datasets")
-        loaders = DataConfig.names_of(value["loaders"], "loaders")
+        datasets = DataConfig.names_of(value["datasets"], f"{prefix}datasets")
+        loaders = DataConfig.names_of(value["loaders"], f"{prefix}loaders")
 
-        return cls(
-            {
-                name: DataConfig.fields_of(
-                    DatasetConfig,
-                    given,
-                    f"datasets.{name}",
-                    {"select": Node.from_mapping},
-                )
-                for name, given in datasets.items()
-            },
-            {
-                name: DataConfig.fields_of(
-                    LoaderSettings,
-                    given,
-                    f"loaders.{name}",
-                    {
-                        "datasets": DataConfig.takes_of,
-                        "transform": LoaderSettings.transform_of,
-                        "augment": LoaderSettings.transform_of,
-                    },
-                )
-                for name, given in loaders.items()
-            },
-        )
+        read_datasets = {
+            name: DataConfig.fields_of(
+                DatasetConfig,
+                given,
+                f"{prefix}datasets.{name}",
+                {"select": Node.from_mapping},
+            )
+            for name, given in datasets.items()
+        }
+        read_loaders = {
+            name: DataConfig.fields_of(
+                LoaderSettings,
+                given,
+                f"{prefix}loaders.{name}",
+                {
+                    "datasets": DataConfig.takes_of,
+                    "transform": LoaderSettings.transform_of,
+                    "augment": LoaderSettings.transform_of,
+                },
+            )
+            for name, given in loaders.items()
+        }
+        DataConfig.checked(read_datasets, read_loaders, where)
+
+        return cls(read_datasets, read_loaders)
 
     @staticmethod
     def names_of(value: Any, where: str) -> Mapping[str, Any]:

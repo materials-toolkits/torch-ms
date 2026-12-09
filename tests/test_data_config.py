@@ -2,6 +2,7 @@
 
 import dataclasses
 import textwrap
+from pathlib import Path
 
 import pytest
 import torch
@@ -332,3 +333,55 @@ class TestErrors:
 
         with pytest.raises(InvalidConfig, match=r"unknown fields \['models'\]"):
             DataConfig.load(path)
+
+
+class TestSection:
+    """The configuration as a section of a file of hyperparameters."""
+
+    @staticmethod
+    def hyperparameters(tmp_path, files, loaders: str = TRAIN_VAL) -> str:
+        data = Path(write(tmp_path, files, loaders)).read_text()
+        text = "model: {hidden: 64}\noptimizer: {lr: 0.001}\ntraining:\n  data:\n"
+        text += textwrap.indent(data, "    ")
+        path = tmp_path / "hyperparameters.yaml"
+        path.write_text(text)
+
+        return str(path)
+
+    def test_the_same_as_its_own_file(self, tmp_path, files):
+        path = self.hyperparameters(tmp_path, files)
+
+        assert DataConfig.load(path, section="training.data") == DataConfig.load(
+            write(tmp_path, files, TRAIN_VAL)
+        )
+
+    def test_the_errors_have_the_section(self, tmp_path, files):
+        typo = TRAIN_VAL.replace("output: val", "outpt: val")
+        with pytest.raises(
+            InvalidConfig,
+            match=r"unknown fields \['outpt'\] in \"training.data.loaders.val.datasets\[0\]\"",
+        ):
+            DataConfig.load(
+                self.hyperparameters(tmp_path, files, typo), "training.data"
+            )
+
+        unknown = TRAIN_VAL.replace("output: val", "output: tset")
+        with pytest.raises(
+            InvalidConfig,
+            match=r'"training.data.loaders.val.datasets\[0\].output": .* "tset"',
+        ):
+            DataConfig.load(
+                self.hyperparameters(tmp_path, files, unknown), "training.data"
+            )
+
+    def test_a_missing_section(self, tmp_path, files):
+        path = self.hyperparameters(tmp_path, files)
+
+        with pytest.raises(InvalidConfig, match='"data" is not in training'):
+            DataConfig.load(path, section="training.data.data")
+        with pytest.raises(InvalidConfig, match='"loader" is not in the file'):
+            DataConfig.load(path, section="loader")
+
+    def test_the_whole_file_is_not_a_configuration(self, tmp_path, files):
+        with pytest.raises(InvalidConfig, match=r"unknown fields \['model'"):
+            DataConfig.load(self.hyperparameters(tmp_path, files))

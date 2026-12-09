@@ -631,6 +631,28 @@ train, val = loaders["train"], loaders["val"]
   that don't sum to 1, or shares on some datasets only.
 - **Loading a file imports the modules** its pipelines name: load trusted files only.
 
+In a file of hyperparameters, the configuration is one section among the others, read by
+`section`. Nested sections are joined by dots, and the errors name the whole path,
+`"data.loaders.train.datasets[0].output"`:
+
+```yaml
+# hyperparameters.yaml
+model: {hidden: 64}
+optimizer: {lr: 0.001}
+data:
+  datasets: {...}
+  loaders: {...}
+```
+
+```{.python notest}
+data = DataConfig.load("hyperparameters.yaml", section="data")
+loaders = data.make_loaders()
+```
+
+The other sections are yours to read, with `yaml.safe_load`. A YAML anchor can be shared
+between sections, a radius of the model reused by the transform of a loader, since the
+file is read at once.
+
 A configuration built in Python is written by `config.save("train.yaml")`:
 
 ```python
