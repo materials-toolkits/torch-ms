@@ -37,7 +37,7 @@ structure of core-mof. A pipeline gives each one back:
 ```python
 from torchms.data.loader import Leaf, StandardSplit
 
-split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
+split = StandardSplit(Leaf("train"), Leaf("val"), Leaf("test"))
 train, val = auto_loader(
     Source("mp-20", split),
     [LoaderSet(128, parts=["mp-20/train"]), LoaderSet(512, parts=["mp-20/val"])],
@@ -96,18 +96,18 @@ class DatasetAlias:
 
         Examples:
             >>> DATASETS["core-mof"].pipeline("fsr")
-            'CoreMofVariant("fsr", children=(Leaf("fsr"),))'
+            'CoreMofVariant(Leaf("fsr"), "fsr")'
             >>> DATASETS["mp-20"].pipeline("val")
-            'StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))'
+            'StandardSplit(Leaf("train"), Leaf("val"), Leaf("test"))'
         """
         if self.given_by == "StandardSplit":
             leaves = ", ".join(f'Leaf("{name}")' for name in self.files)
-            return f"StandardSplit(children=({leaves}))"
+            return f"StandardSplit({leaves})"
 
         if self.given_by == "Unique":
-            return f'Unique(children=(Leaf("{file}"),))'
+            return f'Unique(Leaf("{file}"))'
 
-        return f'{self.given_by}("{file}", children=(Leaf("{file}"),))'
+        return f'{self.given_by}(Leaf("{file}"), "{file}")'
 
 
 _PARTS = ("train", "val", "test")

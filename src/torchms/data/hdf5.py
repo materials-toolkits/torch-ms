@@ -22,8 +22,12 @@ logger = logging.getLogger(__name__)
 PROPERTIES_GROUP = "properties"
 
 # rows are read as one block of the file when the block is at most this many
-# times larger than what is asked
-DENSE_BLOCK = 8
+# times larger than what is asked: h5py reads scattered rows chunk by chunk,
+# slower than the whole block up to about one row in a thousand
+DENSE_BLOCK = 1000
+
+# rows of the file read at most at once, a window: bounds the memory of a block
+READ_WINDOW = 1 << 22
 
 # indices of structures of a dataset
 Indices = torch.Tensor | np.ndarray | Sequence[int]
@@ -231,27 +235,37 @@ class HDF5Dataset(Dataset):
         """
         dataset = self.dataset(name)
 
-        if len(indices) > 0:
-            first, last = int(indices.min()), int(indices.max())
-
-            # rows close to each other are read as one block of the file, and
-            # taken from it: reading rows one by one is much slower
-            if last - first + 1 <= DENSE_BLOCK * len(indices):
-                block = dataset[first : last + 1]
-
-                if len(block) == len(indices) and bool(
-                    (indices[1:] > indices[:-1]).all()
-                ):
-                    return torch.from_numpy(block)
-
-                return torch.from_numpy(block[indices - first])
-
-        if len(indices) < 2 or bool((indices[1:] > indices[:-1]).all()):
+        if len(indices) == 0:
             return torch.from_numpy(dataset[indices])
 
-        unique, inverse = np.unique(indices, return_inverse=True)
+        # sorted rows without duplicates, put back in the order asked after
+        inverse = None
+        if len(indices) > 1 and not bool((indices[1:] > indices[:-1]).all()):
+            indices, inverse = np.unique(indices, return_inverse=True)
 
-        return torch.from_numpy(dataset[unique][inverse])
+        parts = []
+        start = 0
+        while start < len(indices):
+            # the rows of a window of the file
+            end = int(np.searchsorted(indices, indices[start] + READ_WINDOW))
+            rows = indices[start:end]
+            first, last = int(rows[0]), int(rows[-1])
+
+            if last - first + 1 == len(rows):
+                parts.append(dataset[first : last + 1])
+            elif last - first + 1 <= DENSE_BLOCK * len(rows):
+                # rows close enough: the block is read, and they are taken from it
+                parts.append(dataset[first : last + 1][rows - first])
+            else:
+                # a few rows far from each other
+                parts.append(dataset[rows])
+            start = end
+
+        values = parts[0] if len(parts) == 1 else np.concatenate(parts)
+        if inverse is not None:
+            values = values[inverse]
+
+        return torch.from_numpy(values)
 
     def __getitem__(self, idx):
         """Get structures by index.

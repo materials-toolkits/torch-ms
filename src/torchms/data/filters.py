@@ -55,7 +55,7 @@ class Filter:  # pylint: disable=too-many-instance-attributes
     """Select structures of a batch, returns a mask of the structures to keep.
 
     A structure is kept if it passes every setting given. It is given to the
-    node Keep of a pipeline, Keep(Filter(max_atoms=64)), and to the
+    node Keep of a pipeline, Keep(child, Filter(max_atoms=64)), and to the
     preprocessing of CIF files.
 
     A condition on a label or on a named property is not passed by a structure

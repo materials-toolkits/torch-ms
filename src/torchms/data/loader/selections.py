@@ -80,9 +80,9 @@ class Selections:
 
         Examples:
             >>> from torchms.data.batching import Structures
-            >>> from torchms.data.loader import Leaf, Split
+            >>> from torchms.data.loader import Leaf, Part, Split
             >>> dataset = InMemoryDataset(Structures.collate([Structures.water()] * 10))
-            >>> split = Split((0.8, 0.2), children=(Leaf("train"), Leaf("test")))
+            >>> split = Split(Part(Leaf("train"), 0.8), Part(Leaf("test"), 0.2))
             >>> selections = split.select(dataset, cache=False)
             >>> selections["test"]
             tensor([2, 6])
@@ -227,7 +227,8 @@ class Selections:
         # one per process: two processes can write the same file
         temporary = f"{os.fspath(file)}.{os.getpid()}.tmp"
         with open(temporary, "w", encoding="utf-8") as output:
-            json.dump(content, output)
+            # dumps encodes in C, dump in Python: several times slower
+            output.write(json.dumps(content))
         os.replace(temporary, file)
 
     @classmethod

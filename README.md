@@ -36,7 +36,7 @@ A dataset is the name of the first column: each dataset is one file, `all.hdf5`.
 `available_datasets()` lists them, `dataset_url("oqmd")` gives the URL of a file. What the
 source published as several files (the training, validation and test sets of a benchmark, the
 structures without duplicates, a variant of CoRE MOF) is a property of the structures, which a
-pipeline gives back: `StandardSplit`, `Unique()` or `CoreMofVariant("fsr")`.
+pipeline gives back: `StandardSplit`, `Unique(child)` or `CoreMofVariant(child, "fsr")`.
 `load_dataset("mp-20")` gives the dataset itself, to look at its structures, `dataset[:32]`,
 or to choose its revision; `HDF5Dataset.from_hub(repo_id, filename)` loads a file of any
 repository.
@@ -70,15 +70,21 @@ parts, `"<source>/<selection>"`, mixed in fixed shares per batch:
 
 ```python
 from torchms.data import Filter, LoaderSet, Source, auto_loader
-from torchms.data.loader import Keep, Leaf, Split, StandardSplit
+from torchms.data.loader import Keep, Leaf, Part, Split, StandardSplit
 
 # the published training set of MP-20
-mp20 = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
+mp20 = StandardSplit(Leaf("train"), Leaf("val"), Leaf("test"))
 
 # QM9 without its uncharacterized molecules, split at random
-qm9 = Keep(Filter(equal={"uncharacterized": 0}), children=(
-    Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test"))),
-))
+qm9 = Keep(
+    Split(
+        Part(Leaf("train"), 0.8),
+        Part(Leaf("val"), 0.1),
+        Part(Leaf("test"), 0.1),
+        seed=0,
+    ),
+    Filter(equal={"uncharacterized": 0}),
+)
 
 # a loader per set: 64 crystals and 64 molecules in every training batch
 train, val = auto_loader(
@@ -92,7 +98,7 @@ train, val = auto_loader(
 
 Datasets are complete and unfiltered: unphysical labels of the sources are kept, drop them
 with a `Keep(Filter(...))` of a pipeline or when preprocessing. Missing labels are NaN.
-`Unique()` drops the duplicates
+`Unique(child)` drops the duplicates
 marked by the source (OQMD) or sharing a fingerprint (LeMat-Bulk), keeping the structure with
 the lowest energy. The dataset cards describe the selection, the labels and
 the checks of each dataset. OQMD and LeMat-Bulk come with an `*_index.parquet` giving the

@@ -18,7 +18,7 @@ from torchms.data import LoaderSet, Source, auto_loader
 from torchms.data.loader import Leaf, Unique
 
 # one structure per fingerprint: 4,927,038 of 5,335,299
-pipeline = Unique(children=(Leaf("unique"),))
+pipeline = Unique(Leaf("unique"))
 loader = auto_loader(
     Source("lematerial", pipeline), LoaderSet(128, parts=["lematerial/unique"])
 )
@@ -78,9 +78,7 @@ one structure per fingerprint with `Unique`.
 from torchms.data import Filter, LoaderSet, Source, auto_loader
 from torchms.data.loader import Keep, Leaf, Unique
 
-pipeline = Keep(Filter(maximum={"total_energy": 0.0}), children=(
-    Unique(children=(Leaf("unique"),)),
-))
+pipeline = Keep(Unique(Leaf("unique")), Filter(maximum={"total_energy": 0.0}))
 loader = auto_loader(
     Source("lematerial", pipeline), LoaderSet(128, parts=["lematerial/unique"])
 )

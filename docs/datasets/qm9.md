@@ -51,9 +51,9 @@ the unit of the source.
   0.01 meV.
 - **Nothing is filtered.** The 3,054 molecules whose geometry failed the consistency check of
   the source are kept, with `uncharacterized` set to 1. Most papers remove them:
-  `Keep(Filter(equal={"uncharacterized": 0}))` keeps the 130,831 others, see
+  `Keep(child, Filter(equal={"uncharacterized": 0}))` keeps the 130,831 others, see
   [Filters](#filters).
-- **No split.** The source has none; papers draw their own, as a `Split((0.8, 0.1, 0.1))`,
+- **No split.** The source has none; papers draw their own, as a `Split` of 0.8 / 0.1 / 0.1,
   see [Splitting](../guide/datasets.md#splitting-split).
 - **`band_gap` of a molecule** is its HOMO-LUMO gap, which is not the band gap of a crystal:
   do not compare it with the one of the crystal datasets.
@@ -71,7 +71,7 @@ as most papers do.
 from torchms.data import Filter, LoaderSet, Source, auto_loader
 from torchms.data.loader import Keep, Leaf
 
-pipeline = Keep(Filter(equal={"uncharacterized": 0}), children=(Leaf("characterized"),))
+pipeline = Keep(Leaf("characterized"), Filter(equal={"uncharacterized": 0}))
 loader = auto_loader(Source("qm9", pipeline), LoaderSet(128, parts=["qm9/characterized"]))
 ```
 

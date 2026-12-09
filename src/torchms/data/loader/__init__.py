@@ -13,14 +13,15 @@ from a published dataset by its name, a file or a dataset, and keeps them.
 
 ```python
 from torchms.data import Filter
-from torchms.data.loader import Keep, Leaf, LoaderSet, Source, Split, Unique
+from torchms.data.loader import Keep, Leaf, LoaderSet, Part, Source, Split, Unique
 from torchms.data.loader import auto_loader
 
-pipeline = Keep(Filter(max_atoms=64), children=(
-    Unique(children=(
-        Split((0.8, 0.1, 0.1), children=(Leaf("train"), Leaf("val"), Leaf("test"))),
-    )),
-))
+pipeline = Keep(
+    Unique(
+        Split(Part(Leaf("train"), 0.8), Part(Leaf("val"), 0.1), Part(Leaf("test"), 0.1))
+    ),
+    Filter(max_atoms=64),
+)
 
 # computed once, then read from the file of the selections
 selections = pipeline.select("lematerial")
@@ -65,15 +66,15 @@ several files is a property of its structures, which a node gives back:
 | Datasets | Property | Node |
 |---|---|---|
 | perov-5, carbon-24, mp-20, mpts-52, alex-mp-20 | split | StandardSplit(...) |
-| lematerial, oqmd | unique | Unique() |
-| core-mof, core-mof-2024 | variant | CoreMofVariant("fsr") |
+| lematerial, oqmd | unique | Unique(child) |
+| core-mof, core-mof-2024 | variant | CoreMofVariant(child, "fsr") |
 
 The published split of mp-20, after the same filter for every part:
 
 ```python
-pipeline = Keep(Filter(max_atoms=12), children=(
-    StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test"))),
-))
+pipeline = Keep(
+    StandardSplit(Leaf("train"), Leaf("val"), Leaf("test")), Filter(max_atoms=12)
+)
 selections = pipeline.select("mp-20")
 ```
 
@@ -97,27 +98,30 @@ file a file of their rows, and a dataset in memory none: see
 Selections.default_file. Pipelines switched between experiments have files of
 their own, and a pipeline which changes gets a new file. The file is saved
 with the pipeline and the version of its code, the code of its conditions
-included (see Node.code): the selections are computed again when the code
-changed, a commit or a change not committed yet.
+included (see Node.code): the selections are computed again when the file
+of one of these modules changed.
 
 A pipeline is saved to a YAML file and loaded from it (Node.save, Node.load).
-Each node is written as the import path of its class, with its settings and
-its children, a condition as the import path of its class with the settings
-which differ from their defaults, and a leaf as its name:
+Each node is written as the import path of its class, with its settings then
+its children as its constructor takes them (child, nodes, parts or cases), a
+condition as the import path of its class with the settings which differ from
+their defaults, and a leaf as its name:
 
 ```yaml
 torchms.data.loader.node.Keep:
   condition:
     torchms.data.filters.Filter:
       max_atoms: 20
-  children:
-    - torchms.data.loader.node.Branch:
-        children:
-          - filtered
-          - torchms.data.loader.split.Split:
-              fractions: [0.8, 0.1, 0.1]
-              seed: 0
-              children: [train, val, test]
+  child:
+    torchms.data.loader.node.Branch:
+      nodes:
+        - filtered
+        - torchms.data.loader.split.Split:
+            seed: 0
+            parts:
+              - {node: train, fraction: 0.8}
+              - {node: val, fraction: 0.1}
+              - {node: test, fraction: 0.1}
 ```
 
 The path of a class exported by this package, torchms.data.loader.Split
@@ -154,18 +158,20 @@ from torchms.data.loader.node import Branch, Keep, Leaf, Node
 from torchms.data.loader.on_device import OnDevice
 from torchms.data.loader.property import (
     ByProperty,
+    Case,
     CoreMofVariant,
     StandardSplit,
     Unique,
 )
 from torchms.data.loader.selections import Selection, Selections
 from torchms.data.loader.sources import LoaderSet, Source
-from torchms.data.loader.split import Split
+from torchms.data.loader.split import Part, Split
 
 __all__ = [
     "AutoLoader",
     "Branch",
     "ByProperty",
+    "Case",
     "CoreMofVariant",
     "Hardware",
     "Keep",
@@ -174,6 +180,7 @@ __all__ = [
     "LoaderSet",
     "Node",
     "OnDevice",
+    "Part",
     "Selection",
     "Selections",
     "Source",

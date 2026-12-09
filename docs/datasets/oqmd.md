@@ -16,7 +16,7 @@ from torchms.data import LoaderSet, Source, auto_loader
 from torchms.data.loader import Leaf, Unique
 
 # one structure per entry, 1,407,269; without the duplicates marked by OQMD: 1,259,553
-pipeline = Unique(children=(Leaf("unique"),))
+pipeline = Unique(Leaf("unique"))
 loader = auto_loader(Source("oqmd", pipeline), LoaderSet(128, parts=["oqmd/unique"]))
 ```
 
@@ -75,7 +75,7 @@ from torchms.data import Filter, LoaderSet, Source, auto_loader
 from torchms.data.loader import Keep, Leaf, Unique
 
 clean = Filter(maximum={"total_energy": 0.0, "energy_above_hull": 5.0})
-pipeline = Keep(clean, children=(Unique(children=(Leaf("unique"),)),))
+pipeline = Keep(Unique(Leaf("unique")), clean)
 loader = auto_loader(Source("oqmd", pipeline), LoaderSet(128, parts=["oqmd/unique"]))
 ```
 

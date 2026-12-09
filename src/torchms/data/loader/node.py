@@ -10,12 +10,11 @@ import hashlib
 import importlib
 import json
 import os
-import subprocess
 import sys
 from abc import ABC
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, get_type_hints
 
 import torch
 import yaml
@@ -46,12 +45,36 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
 
     The selection is read batch by batch, in its order, and given to assign.
 
-    Args:
-        children: The nodes the parts of the selection are given to, in the
-            order of the rows of assign.
+    A node keeps its children in its own fields, given first to its
+    constructor, and gives them by the property children: a field child for
+    one child (Keep), nodes for several (Branch), or each child with a setting
+    of its own (Part of Split, Case of ByProperty). A node of your own does
+    the same, with repr=False on the field, and its fields child and nodes are
+    read as nodes from YAML (see from_mapping):
+
+    ```python
+    @dataclass(frozen=True)
+    class Below(Node):
+        nodes: tuple[Node, ...] = field(repr=False)
+        limit: int
+
+        @property
+        def children(self) -> tuple[Node, ...]:
+            return self.nodes
+
+        def assign(self, structures):
+            below = structures.num_atoms < self.limit
+            return torch.stack([below, ~below])
+
+    Below((Leaf("small"), Leaf("large")), limit=8)
+    ```
     """
 
-    children: tuple[Node, ...] = field(default=(), kw_only=True, repr=False)
+    @property
+    def children(self) -> tuple[Node, ...]:
+        """The nodes the parts of the selection are given to, in the order of
+        the rows of assign: none by default."""
+        return ()
 
     def assign(
         self, structures: Structures
@@ -322,7 +345,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         """Modules of the classes of the nodes of the pipeline.
 
         Examples:
-            >>> Branch(children=(Leaf("a"),)).modules()
+            >>> Branch(Leaf("a")).modules()
             {'torchms.data.loader.node'}
         """
         found = {type(self).__module__}
@@ -342,50 +365,23 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
 
     @staticmethod
     def version(module: str) -> str:
-        """Version of the code of a module.
+        """Version of the code of a module: a hash of its file, "file <hash>".
 
-        The commit of its git repository if git tracks its file, with a hash
-        of the changes of the repository not committed yet if there are some:
-        "<commit>" or "<commit>+<hash>". A hash of its file otherwise, for a
-        script or an installed package: "file <hash>". "unknown" for a module
-        without file, a notebook or code run from stdin: its selections are
-        computed again at each call, see select.
+        The file is the code which runs: a change of the file changes the
+        version, a commit or a change of another file does not. "unknown"
+        for a module without file, a notebook or code run from stdin: its
+        selections are computed again at each call, see select.
 
         Args:
             module: Name of a module, imported.
+
+        Examples:
+            >>> Node.version("torchms.data.loader.node").startswith("file ")
+            True
         """
         file = getattr(sys.modules.get(module), "__file__", None)
         if file is None or not os.path.isfile(file):
             return "unknown"
-
-        directory = os.path.dirname(os.path.abspath(file))
-        outputs = []
-        for arguments in (
-            ["ls-files", "--error-unmatch", file],
-            ["rev-parse", "HEAD"],
-            ["diff", "HEAD"],
-        ):
-            try:
-                done = subprocess.run(
-                    ["git", "-C", directory, *arguments],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-            except FileNotFoundError:
-                # git is not installed
-                break
-            if done.returncode != 0:
-                # not in a repository, or not tracked
-                break
-            outputs.append(done.stdout)
-
-        if len(outputs) == 3:
-            commit, changes = outputs[1].strip(), outputs[2]
-            if len(changes) == 0:
-                return commit
-
-            return f"{commit}+{hashlib.sha256(changes.encode()).hexdigest()[:12]}"
 
         with open(file, "rb") as source:
             return f"file {hashlib.sha256(source.read()).hexdigest()[:12]}"
@@ -448,7 +444,8 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
     def plain(value: Any) -> Any:
         """A setting of a node as YAML writes it: tuples become lists.
 
-        A dataclass, the condition of a Keep, is written as the import path of
+        A node, a Part or a Case is written by its to_mapping. Another
+        dataclass, the condition of a Keep, is written as the import path of
         its class with the settings which differ from their defaults.
 
         Examples:
@@ -458,6 +455,10 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
             >>> Node.plain(Filter(elements=(1, 6)))
             {'torchms.data.filters.Filter': {'elements': [1, 6]}}
         """
+        written = getattr(value, "to_mapping", None)
+        if callable(written) and not isinstance(value, type):
+            return written()
+
         if dataclasses.is_dataclass(value) and not isinstance(value, type):
             return {
                 Node.path_of(type(value)): {
@@ -476,20 +477,39 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
     def to_mapping(self) -> str | dict[str, Any]:
         """The pipeline which starts at the node, as YAML writes it.
 
+        The settings of the node, then its children.
+
         Examples:
-            >>> Branch(children=(Leaf("a"), Leaf("b"))).to_mapping()
-            {'torchms.data.loader.node.Branch': {'children': ['a', 'b']}}
+            >>> Branch(Leaf("a"), Leaf("b")).to_mapping()
+            {'torchms.data.loader.node.Branch': {'nodes': ['a', 'b']}}
         """
-        settings = {
-            setting.name: Node.plain(getattr(self, setting.name))
-            for setting in dataclasses.fields(self)
-            if setting.init and setting.name != "children"
-        }
+        settings: dict[str, Any] = {}
+        children: dict[str, Any] = {}
+        for setting in dataclasses.fields(self):
+            if setting.init:
+                value = getattr(self, setting.name)
+                kept = children if Node.holds_nodes(value) else settings
+                kept[setting.name] = Node.plain(value)
 
-        if len(self.children) > 0:
-            settings["children"] = [child.to_mapping() for child in self.children]
+        return {self.import_path(): {**settings, **children}}
 
-        return {self.import_path(): settings}
+    @staticmethod
+    def holds_nodes(value: Any) -> bool:
+        """Whether a field holds children: a node, a Part or a Case, or a tuple
+        of them.
+
+        Examples:
+            >>> Node.holds_nodes((Leaf("a"), Leaf("b"))), Node.holds_nodes(0.5)
+            (True, False)
+        """
+        if isinstance(value, Node) or isinstance(getattr(value, "node", None), Node):
+            return True
+
+        return (
+            isinstance(value, tuple)
+            and len(value) > 0
+            and all(Node.holds_nodes(item) for item in value)
+        )
 
     @staticmethod
     def imported(path: str, where: str, base: type | None = None) -> type:
@@ -534,20 +554,95 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
 
         return found
 
-    @classmethod
-    def settings_from_mapping(
-        cls, settings: dict[str, Any], where: str  # pylint: disable=unused-argument
-    ) -> dict[str, Any]:
-        """The settings of a node, from what YAML reads: as they are.
+    @staticmethod
+    def checked_nodes(nodes: tuple[Any, ...], owner: str) -> tuple[Node, ...]:
+        """The children given to a node, checked: nodes, at least one.
 
-        A node whose settings are not written as they are given overrides it,
-        Keep for its condition.
+        Raises:
+            TypeError: If a child is not a node.
+            ValueError: If there is none.
+        """
+        if len(nodes) == 0:
+            raise ValueError(f"{owner} must have children")
+
+        for child in nodes:
+            if not isinstance(child, Node):
+                raise TypeError(f"the children of {owner} are nodes, not {child!r}")
+
+        return tuple(nodes)
+
+    @staticmethod
+    def listed(value: Any, where: str) -> list[Any]:
+        """A list read from YAML: the children of a node.
+
+        Raises:
+            InvalidConfig: If the value is not a list.
+        """
+        if not isinstance(value, list):
+            raise InvalidConfig(f'"{where}" must be a list')
+
+        return value
+
+    @classmethod
+    def read_settings(cls, settings: Mapping[str, Any], where: str) -> dict[str, Any]:
+        """The fields of a node from what YAML reads, by their names.
+
+        The fields child and nodes are read as nodes, see from_mapping, the
+        others by their types: an integer for a float is a float, a list for
+        a tuple a tuple.
 
         Args:
-            settings: The settings read, without the children.
+            settings: The fields read.
             where: Where the node is in the pipeline, for the errors.
+
+        Raises:
+            InvalidConfig: If a field is not one of the class, or of the wrong
+                type.
         """
-        return settings
+        fields = {setting.name for setting in dataclasses.fields(cls) if setting.init}
+        unknown = sorted(set(settings) - fields)
+        if len(unknown) > 0:
+            raise InvalidConfig(f'unknown fields {unknown} in "{where}"')
+
+        hints = get_type_hints(cls)
+        read: dict[str, Any] = {}
+        for name, given in settings.items():
+            if name == "child":
+                read[name] = Node.from_mapping(given, f"{where}.child")
+            elif name == "nodes":
+                read[name] = tuple(
+                    Node.from_mapping(item, f"{where}.nodes[{index}]")
+                    for index, item in enumerate(Node.listed(given, f"{where}.nodes"))
+                )
+            else:
+                read[name] = _build(hints[name], given, f"{where}.{name}")
+
+        return read
+
+    @classmethod
+    def from_settings(cls, settings: Mapping[str, Any], where: str) -> Node:
+        """The node from its fields, as YAML reads them, see read_settings.
+
+        A node whose constructor does not take its fields by their names
+        overrides it, Branch for its nodes.
+
+        Raises:
+            InvalidConfig: If a field is missing, unknown, or of the wrong type.
+        """
+        read = cls.read_settings(settings, where)
+
+        missing = sorted(
+            setting.name
+            for setting in dataclasses.fields(cls)
+            if setting.init
+            and setting.name not in read
+            and setting.default is dataclasses.MISSING
+            and setting.default_factory is dataclasses.MISSING
+        )
+        if len(missing) > 0:
+            raise InvalidConfig(f'missing fields {missing} in "{where}"')
+
+        return cls(**read)
 
     @staticmethod
     def from_mapping(value: Any, where: str = "pipeline") -> Node:
@@ -555,16 +650,17 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
 
         Args:
             value: The name of a leaf, or a mapping from the import path of
-                the class of a node to its settings and its children.
+                the class of a node to its fields: its settings and its
+                children.
             where: Where the node is in the pipeline, for the errors.
 
         Raises:
             InvalidConfig: If a node is not written as one class and its
-                settings, if a class is not a Node, or if its settings are not
-                the fields of the class.
+                fields, if a class is not a Node, or if its fields are not the
+                ones of the class.
 
         Examples:
-            >>> mapping = {"torchms.data.loader.Branch": {"children": ["a"]}}
+            >>> mapping = {"torchms.data.loader.Branch": {"nodes": ["a"]}}
             >>> Node.from_mapping(mapping)
             Branch()
             >>> Node.from_mapping(mapping).children
@@ -576,25 +672,18 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         if not isinstance(value, Mapping) or len(value) != 1:
             raise InvalidConfig(
                 f'"{where}" must be the name of a leaf, or one class of node '
-                "with its settings"
+                "with its fields"
             )
 
         ((path, settings),) = value.items()
         cls = Node.imported(path, where, Node)
 
-        settings = dict(settings or {})
-        written = settings.pop("children", [])
-        if not isinstance(written, list):
-            raise InvalidConfig(f'"{where}.children" must be a list')
-
-        children = tuple(
-            Node.from_mapping(child, f"{where}.children[{index}]")
-            for index, child in enumerate(written)
-        )
+        settings = {} if settings is None else settings
+        if not isinstance(settings, Mapping):
+            raise InvalidConfig(f'"{where}": the fields of {path} must be a mapping')
 
         try:
-            node = _build(cls, cls.settings_from_mapping(settings, where), where)
-            return dataclasses.replace(node, children=children)
+            return cls.from_settings(settings, where)
         except (TypeError, ValueError) as error:
             raise InvalidConfig(f'"{where}": {error}') from error
 
@@ -635,9 +724,6 @@ class Leaf(Node):
         if len(self.name) == 0:
             raise ValueError("a selection must have a name")
 
-        if len(self.children) > 0:
-            raise ValueError("a leaf has no children")
-
     def named(self, steps: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
         return {self.name: steps}
 
@@ -654,7 +740,7 @@ class Leaf(Node):
         return {self.name: selection}
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class Branch(Node):
     """Give the whole selection to every child, without reading it.
 
@@ -665,10 +751,27 @@ class Branch(Node):
     one of the steps of the selections below it. Adding a child to a branch,
     or changing their order, does not change the selections of the others.
 
+    Attributes:
+        nodes: The children, given as they are: Branch(Leaf("a"), Leaf("b")).
+
     Examples:
-        >>> Branch(children=(Leaf("a"), Leaf("b"))).routes(("x",))
+        >>> Branch(Leaf("a"), Leaf("b")).routes(("x",))
         {'a': ('x',), 'b': ('x',)}
     """
+
+    nodes: tuple[Node, ...] = field(repr=False)
+
+    def __init__(self, *nodes: Node):
+        object.__setattr__(self, "nodes", Node.checked_nodes(nodes, "Branch"))
+
+    @property
+    def children(self) -> tuple[Node, ...]:
+        return self.nodes
+
+    @classmethod
+    def from_settings(cls, settings: Mapping[str, Any], where: str) -> Node:
+        read = cls.read_settings(settings, where)
+        return cls(*read.get("nodes", ()))
 
     def child_steps(self, steps: tuple[str, ...], child: int) -> tuple[str, ...]:
         return steps
@@ -702,11 +805,12 @@ class Keep(Node):
     Node.routes, and it is written to YAML with its settings.
 
     Attributes:
+        child: The node the structures kept are given to.
         condition: The condition, called on the structures of a batch.
 
     Examples:
         >>> from torchms.data import Filter
-        >>> node = Keep(Filter(max_atoms=4), children=(Leaf("small"),))
+        >>> node = Keep(Leaf("small"), Filter(max_atoms=4))
         >>> node
         Keep(Filter(max_atoms=4))
         >>> structures = Structures.collate([Structures.diamond(), Structures.water()])
@@ -714,9 +818,16 @@ class Keep(Node):
         tensor([[False,  True]])
     """
 
+    child: Node = field(repr=False)
     condition: Any
 
     def __post_init__(self):
+        if not isinstance(self.child, Node):
+            raise TypeError(
+                f"the child of Keep is a node, not {self.child!r}: "
+                "Keep(child, condition)"
+            )
+
         condition = self.condition
         if not (
             dataclasses.is_dataclass(condition)
@@ -731,13 +842,12 @@ class Keep(Node):
                 "torchms.data.filters"
             )
 
-        # a node is built without its children when it is loaded, see
-        # Node.from_mapping, and given them after
-        if len(self.children) > 1:
-            raise ValueError(f"{self!r} has one child, not {len(self.children)}")
-
     def __repr__(self) -> str:
         return f"Keep({Keep.describe(self.condition)})"
+
+    @property
+    def children(self) -> tuple[Node, ...]:
+        return (self.child,)
 
     @staticmethod
     def describe(condition: Any) -> str:
@@ -762,16 +872,15 @@ class Keep(Node):
 
         Examples:
             >>> from torchms.data import Filter
-            >>> sorted(Keep(Filter(), children=(Leaf("a"),)).modules())
+            >>> sorted(Keep(Leaf("a"), Filter()).modules())
             ['torchms.data.filters', 'torchms.data.loader.node']
         """
         return super().modules() | {type(self.condition).__module__}
 
     @classmethod
-    def settings_from_mapping(
-        cls, settings: dict[str, Any], where: str
-    ) -> dict[str, Any]:
-        """The condition built from its class and its settings, see Node.plain.
+    def read_settings(cls, settings: Mapping[str, Any], where: str) -> dict[str, Any]:
+        """The child, and the condition built from its class and its settings,
+        see Node.plain.
 
         Raises:
             InvalidConfig: If the condition is not one class with its settings,
@@ -794,4 +903,7 @@ class Keep(Node):
         except (TypeError, ValueError) as error:
             raise InvalidConfig(f'"{location}": {error}') from error
 
-        return {**settings, "condition": built}
+        others = {
+            name: value for name, value in settings.items() if name != "condition"
+        }
+        return {**super().read_settings(others, where), "condition": built}

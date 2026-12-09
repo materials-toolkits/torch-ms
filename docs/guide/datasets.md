@@ -7,16 +7,22 @@ From a name to the batches of a training, in the order of this page:
 
 ```{.python notest}
 from torchms.data import Filter, LoaderSet, Source, auto_loader
-from torchms.data.loader import Keep, Leaf, Split, Unique
+from torchms.data.loader import Keep, Leaf, Part, Split, Unique
 from torchms.graph.transforms import AddRadiusGraph
 
 # 1. a pipeline of selections: without the failed calculations, one structure per group of
 #    duplicates, then split at random
-pipeline = Keep(Filter(maximum={"total_energy": 0.0}), children=(
-    Unique(children=(
-        Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test"))),
-    )),
-))
+pipeline = Keep(
+    Unique(
+        Split(
+            Part(Leaf("train"), 0.8),
+            Part(Leaf("val"), 0.1),
+            Part(Leaf("test"), 0.1),
+            seed=0,
+        )
+    ),
+    Filter(maximum={"total_energy": 0.0}),
+)
 
 # 2. the dataset by its name, with its pipeline: selected on the first call, then read from a
 #    file of the cache
@@ -44,7 +50,7 @@ A name is all a dataset needs: `auto_loader` gives its batches, a pipeline selec
 | Choose a dataset | its name, `"mp-20"` | [Names](#names) |
 | The batches of a dataset | `auto_loader("mp-20", LoaderSet(128))` | [Training: `auto_loader`](#training-auto_loader) |
 | Some structures, a training, a validation and a test set | a pipeline: `Keep`, `Split`, then `.select("mp-20")` | [Selecting structures: pipelines](#selecting-structures-pipelines) |
-| The files a dataset was published in | `StandardSplit`, `Unique()`, `CoreMofVariant(...)` | [Published files](#published-files) |
+| The files a dataset was published in | `StandardSplit`, `Unique(child)`, `CoreMofVariant(child, variant)` | [Published files](#published-files) |
 | Several datasets, train, val and test sets | a list of `Source`, a list of `LoaderSet` | [Several datasets and sets](#several-datasets-and-sets) |
 | To look at a dataset, or to configure it yourself | `load_dataset` | [`load_dataset`](#load_dataset-looking-at-a-dataset-configuring-it-yourself) |
 
@@ -61,11 +67,11 @@ structures: `auto_loader("mp-20", LoaderSet(128))`, `pipeline.select("mp-20")`.
 | `mpts-52` | inorganic materials | 40,476 | `train`, `val`, `test`: `StandardSplit` | [MPTS-52](../datasets/mpts-52.md) |
 | `alex-mp-20` | inorganic materials | 675,204 | `train`, `val`: `StandardSplit` | [Alex-MP-20](../datasets/alex-mp-20.md) |
 | `materials-project` | inorganic materials | 271,325 | | [Materials Project](../datasets/materials-project.md) |
-| `oqmd` | inorganic materials | 1,407,269 | `unique` (1,259,553): `Unique()` | [OQMD](../datasets/oqmd.md) |
-| `lematerial` | inorganic materials | 5,335,299 | `unique` (4,927,038): `Unique()` | [LeMat-Bulk](../datasets/lematerial.md) |
+| `oqmd` | inorganic materials | 1,407,269 | `unique` (1,259,553): `Unique(child)` | [OQMD](../datasets/oqmd.md) |
+| `lematerial` | inorganic materials | 5,335,299 | `unique` (4,927,038): `Unique(child)` | [LeMat-Bulk](../datasets/lematerial.md) |
 | `qmof` | MOFs | 20,372 | | [QMOF](../datasets/qmof.md) |
-| `core-mof` | MOFs | 19,081 | `asr`, `fsr`: `CoreMofVariant(...)` | [CoRE MOF 2019](../datasets/core-mof.md) |
-| `core-mof-2024` | MOFs | 4,488 | `asr`, `fsr`, `ion`, `ncr`: `CoreMofVariant(...)` | [CoRE MOF 2024](../datasets/core-mof-2024.md) |
+| `core-mof` | MOFs | 19,081 | `asr`, `fsr`: `CoreMofVariant(child, variant)` | [CoRE MOF 2019](../datasets/core-mof.md) |
+| `core-mof-2024` | MOFs | 4,488 | `asr`, `fsr`, `ion`, `ncr`: `CoreMofVariant(child, variant)` | [CoRE MOF 2024](../datasets/core-mof-2024.md) |
 | `qm9` | molecules | 133,885 | | [QM9](../datasets/qm9.md) |
 | `zinc250k` | molecules | 249,427 | | [ZINC250k](../datasets/zinc250k.md) |
 
@@ -75,7 +81,7 @@ structures: `auto_loader("mp-20", LoaderSet(128))`, `pipeline.select("mp-20")`.
   pipeline gives each file back: see [Published files](#published-files). The name of such a
   file, `"mp-20/train"`, raises a `KeyError` which writes the pipeline.
 - **`core-mof` holds the same MOFs several times**, once per variant: keep one with
-  `CoreMofVariant(...)` before training on it.
+  `CoreMofVariant(child, variant)` before training on it.
 - ZINC20 in 3D and the MOFs of the Cambridge Structural Database are not published: see
   [Datasets to build yourself](../datasets/local.md).
 
@@ -190,11 +196,17 @@ and giving a part of it to each of its children; a `Leaf` names the selection gi
 
 ```{.python notest}
 from torchms.data import Filter
-from torchms.data.loader import Keep, Leaf, Split
+from torchms.data.loader import Keep, Leaf, Part, Split
 
-pipeline = Keep(Filter(equal={"uncharacterized": 0}), children=(
-    Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test"))),
-))
+pipeline = Keep(
+    Split(
+        Part(Leaf("train"), 0.8),
+        Part(Leaf("val"), 0.1),
+        Part(Leaf("test"), 0.1),
+        seed=0,
+    ),
+    Filter(equal={"uncharacterized": 0}),
+)
 selections = pipeline.select("qm9")
 
 selections["test"]                     # the indices of the test set in qm9
@@ -211,13 +223,17 @@ train = dataset.subset(pipeline.select(dataset)["train"])
 
 | Node | Gives its children |
 |---|---|
-| `Keep(condition)` | one child: the structures which pass the condition |
-| `Split(fractions, seed)` | a random part of the selection to each child |
-| `StandardSplit()` | the published split of a benchmark, see [Published files](#published-files) |
-| `Unique()`, `CoreMofVariant(variant)` | one child: the structures without their duplicates, of a variant of CoRE MOF, see [Published files](#published-files) |
-| `ByProperty(name, values)` | each structure to the child of the value of one of its properties |
-| `Branch()` | the whole selection to every child: to name a selection and cut it again |
+| `Keep(child, condition)` | one child: the structures which pass the condition |
+| `Split(Part(child, fraction), ..., seed=0)` | a random part of the selection to each child, of its fraction |
+| `StandardSplit(train, val, test)` | the published split of a benchmark, see [Published files](#published-files) |
+| `Unique(child)`, `CoreMofVariant(child, variant)` | one child: the structures without their duplicates, of a variant of CoRE MOF, see [Published files](#published-files) |
+| `ByProperty(name, Case(child, value), ...)` | each structure to the child of the value of one of its properties |
+| `Branch(child, ...)` | the whole selection to every child: to name a selection and cut it again |
 | `Leaf(name)` | no child: names the selection |
+
+A node takes its children first, then its settings. A child which has a setting of its own,
+its share of a `Split` or its value of a `ByProperty`, is given with it, in a `Part` or a
+`Case`.
 
 The selections are computed once and kept in a file, see
 [Keeping the selections](#keeping-the-selections).
@@ -232,7 +248,7 @@ own.
 from torchms.data import Filter
 from torchms.data.loader import Keep, Leaf
 
-small = Keep(Filter(max_atoms=500, equal={"disorder": 0}), children=(Leaf("small"),))
+small = Keep(Leaf("small"), Filter(max_atoms=500, equal={"disorder": 0}))
 small.select("core-mof")["small"]
 ```
 
@@ -276,7 +292,7 @@ class SmallCell:
         return structures.lattice.det().abs() < self.volume
 
 
-pipeline = Keep(SmallCell(), children=(Leaf("small"),))
+pipeline = Keep(Leaf("small"), SmallCell())
 ```
 
 A dataclass and not a function: its class and its settings are what the pipeline is, they
@@ -288,7 +304,9 @@ tracked like the one of the nodes: when it changes, the selections are computed 
 `Split` cuts its selection at random in parts of the fractions given, one child per part:
 
 ```{.python notest}
-split = Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test")))
+split = Split(
+    Part(Leaf("train"), 0.8), Part(Leaf("val"), 0.1), Part(Leaf("test"), 0.1), seed=0
+)
 ```
 
 - Every structure is in one part and only one.
@@ -331,21 +349,24 @@ own file.
 ### Pipelines in YAML
 
 `pipeline.save("pipeline.yaml")` writes a pipeline, `Node.load("pipeline.yaml")` reads it back.
-A node is the import path of its class with its settings and its children, a condition the
-import path of its class with the settings which differ from their defaults:
+A node is the import path of its class with its settings then its children, as its
+constructor takes them (`child`, `nodes`, `parts` or `cases`), a condition the import path of
+its class with the settings which differ from their defaults, a leaf its name:
 
 ```yaml
 torchms.data.loader.node.Keep:
   condition:
     torchms.data.filters.Filter:
       maximum: {total_energy: 0.0}
-  children:
-    - torchms.data.loader.property.Unique:
-        children:
-          - torchms.data.loader.split.Split:
-              fractions: [0.8, 0.1, 0.1]
-              seed: 0
-              children: [train, val, test]
+  child:
+    torchms.data.loader.property.Unique:
+      child:
+        torchms.data.loader.split.Split:
+          seed: 0
+          parts:
+            - {node: train, fraction: 0.8}
+            - {node: val, fraction: 0.1}
+            - {node: test, fraction: 0.1}
 ```
 
 Loading a pipeline imports the modules it names: load trusted files only.
@@ -358,11 +379,13 @@ torchms.data.loader.node.Keep:
   condition:
     torchms.data.filters.Filter:
       max_atoms: 64
-  children:
-    - torchms.data.loader.split.Split:
-        fractions: [0.8, 0.1, 0.1]
-        seed: 0
-        children: [train, val, test]
+  child:
+    torchms.data.loader.split.Split:
+      seed: 0
+      parts:
+        - {node: train, fraction: 0.8}
+        - {node: val, fraction: 0.1}
+        - {node: test, fraction: 0.1}
 ```
 
 ```{.python notest}
@@ -382,7 +405,7 @@ The parts are named after the stem of the file, `my_structures`, or after the na
 `Source("my_structures.hdf5", "pipeline.yaml", name="data")`. The selections are kept next to
 the file, in `my_structures.selections.<digest>.json`: a changed pipeline has another digest,
 and its selections are computed again. The script
-[`examples/pipeline_from_file`](https://github.com/materials-toolkits/torch-ms/tree/main/examples/pipeline_from_file)
+[`examples/pipeline/from_file.py`](https://github.com/materials-toolkits/torch-ms/blob/main/examples/pipeline/from_file.py)
 runs this example, on your file or on example structures.
 
 ## Published files
@@ -394,9 +417,9 @@ structures, and a pipeline gives each file back:
 |---|---|---|---|
 | `perov-5`, `carbon-24`, `mp-20`, `mpts-52` | `split` | 0 `train`, 1 `val`, 2 `test` | `StandardSplit` |
 | `alex-mp-20` | `split` | 0 `train`, 1 `val` | `StandardSplit` |
-| `oqmd`, `lematerial` | `unique` | 1 for the structure kept among its duplicates, 0 for the others | `Unique()` |
-| `core-mof` | `variant` | 0 `asr`, 1 `fsr` | `CoreMofVariant(...)` |
-| `core-mof-2024` | `variant` | 0 `asr`, 1 `fsr`, 2 `ion`, 3 `ncr` | `CoreMofVariant(...)` |
+| `oqmd`, `lematerial` | `unique` | 1 for the structure kept among its duplicates, 0 for the others | `Unique(child)` |
+| `core-mof` | `variant` | 0 `asr`, 1 `fsr` | `CoreMofVariant(child, variant)` |
+| `core-mof-2024` | `variant` | 0 `asr`, 1 `fsr`, 2 `ion`, 3 `ncr` | `CoreMofVariant(child, variant)` |
 
 They are the nodes of any pipeline: a `Keep` before them applies to every file, and they are
 followed by other nodes. Their selections are kept like the ones of any pipeline.
@@ -409,7 +432,7 @@ the ones their results are reported on. A child per part, in their order:
 ```{.python notest}
 from torchms.data.loader import Leaf, StandardSplit
 
-split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
+split = StandardSplit(Leaf("train"), Leaf("val"), Leaf("test"))
 selections = split.select("mp-20")
 
 len(selections["train"])     # 27,136 structures, the published train.hdf5
@@ -423,7 +446,7 @@ len(selections["test"])      # 9,046
 - `StandardSplit` is a `ByProperty` on the property `split`: `ByProperty(name, values)` gives
   each structure to the child of the value of one of its properties, of any dataset.
 
-### Without duplicates: `Unique()`
+### Without duplicates: `Unique`
 
 OQMD and LeMat-Bulk hold structures which are the same material computed several times.
 `Unique` keeps one of each group, the one of lowest energy per atom (see the pages of
@@ -431,18 +454,16 @@ OQMD and LeMat-Bulk hold structures which are the same material computed several
 made):
 
 ```{.python notest}
-from torchms.data.loader import Leaf, Split, Unique
+from torchms.data.loader import Leaf, Part, Split, Unique
 
-unique = Unique(children=(Leaf("unique"),))
+unique = Unique(Leaf("unique"))
 len(unique.select("lematerial")["unique"])       # 4,927,038 of 5,335,299
 
 # without duplicates, then split at random: a duplicate is never on both sides
-pipeline = Unique(children=(
-    Split((0.9, 0.1), seed=0, children=(Leaf("train"), Leaf("val"))),
-))
+pipeline = Unique(Split(Part(Leaf("train"), 0.9), Part(Leaf("val"), 0.1), seed=0))
 ```
 
-### A variant of CoRE MOF: `CoreMofVariant(...)`
+### A variant of CoRE MOF: `CoreMofVariant(child, variant)`
 
 The structures of CoRE MOF are cleaned in several ways, each a variant of the same MOF:
 `asr` (all solvent removed), `fsr` (free solvent removed) and, for CoRE MOF 2024, `ion` and
@@ -453,16 +474,11 @@ you want before anything else.
 from torchms.data import Filter
 from torchms.data.loader import Branch, CoreMofVariant, Keep, Leaf
 
-asr = CoreMofVariant("asr", children=(
-    Keep(Filter(max_atoms=500), children=(Leaf("asr"),)),
-))
+asr = CoreMofVariant(Keep(Leaf("asr"), Filter(max_atoms=500)), "asr")
 selections = asr.select("core-mof")
 
 # several variants, each its own selection
-both = Branch(children=(
-    CoreMofVariant("asr", children=(Leaf("asr"),)),
-    CoreMofVariant("fsr", children=(Leaf("fsr"),)),
-))
+both = Branch(CoreMofVariant(Leaf("asr"), "asr"), CoreMofVariant(Leaf("fsr"), "fsr"))
 ```
 
 ## Several datasets and sets
@@ -474,13 +490,19 @@ of MP-20 with QM9 split at random, and the molecules of ZINC250k in training onl
 ```{.python notest}
 from torchms.data import Filter, LoaderSet, Source, auto_loader
 from torchms.data.augmentation import LatticeRotation
-from torchms.data.loader import Keep, Leaf, Split, StandardSplit
+from torchms.data.loader import Keep, Leaf, Part, Split, StandardSplit
 from torchms.graph.transforms import AddRadiusGraph
 
-split = StandardSplit(children=(Leaf("train"), Leaf("val"), Leaf("test")))
-clean = Keep(Filter(equal={"uncharacterized": 0}), children=(
-    Split((0.8, 0.1, 0.1), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test"))),
-))
+split = StandardSplit(Leaf("train"), Leaf("val"), Leaf("test"))
+clean = Keep(
+    Split(
+        Part(Leaf("train"), 0.8),
+        Part(Leaf("val"), 0.1),
+        Part(Leaf("test"), 0.1),
+        seed=0,
+    ),
+    Filter(equal={"uncharacterized": 0}),
+)
 
 loaders = auto_loader(
     [
@@ -647,7 +669,7 @@ stays where the dataset is, a dataset read from its file stays one (nothing is c
 dataset in memory stays in memory, on its CPU or its GPU.
 
 ```{.python notest}
-organic = Keep(Filter(elements=(1, 6, 7, 8)), children=(Leaf("organic"),))
+organic = Keep(Leaf("organic"), Filter(elements=(1, 6, 7, 8)))
 organic_part = dataset.subset(organic.select(dataset)["organic"])
 first = dataset.subset(range(1000))
 ```

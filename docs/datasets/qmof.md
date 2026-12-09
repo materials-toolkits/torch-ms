@@ -61,7 +61,7 @@ batches which fit on a GPU.
 from torchms.data import Filter, LoaderSet, Source, auto_loader
 from torchms.data.loader import Keep, Leaf
 
-pipeline = Keep(Filter(max_atoms=200), children=(Leaf("small"),))
+pipeline = Keep(Leaf("small"), Filter(max_atoms=200))
 loader = auto_loader(Source("qmof", pipeline), LoaderSet(128, parts=["qmof/small"]))
 ```
 

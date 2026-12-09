@@ -21,7 +21,7 @@ from torchms.data import LoaderSet, Source, auto_loader
 from torchms.data.loader import Leaf, StandardSplit
 
 # the published split, selected from the name: every structure is in one file
-split = StandardSplit(children=(Leaf("train"), Leaf("val")))
+split = StandardSplit(Leaf("train"), Leaf("val"))
 train, val = auto_loader(
     Source("alex-mp-20", split),
     [

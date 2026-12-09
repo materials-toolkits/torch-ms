@@ -16,10 +16,9 @@ the earlier version of the database.
 from torchms.data.loader import Branch, CoreMofVariant, Leaf
 
 # the file holds the four variants, 4,488 structures: keep one
-variants = Branch(children=(
-    CoreMofVariant("asr", children=(Leaf("asr"),)),
-    CoreMofVariant("ncr", children=(Leaf("ncr"),)),
-))
+variants = Branch(
+    CoreMofVariant(Leaf("asr"), "asr"), CoreMofVariant(Leaf("ncr"), "ncr")
+)
 selections = variants.select("core-mof-2024")
 selections["asr"], selections["ncr"]   # the indices of each variant
 ```
@@ -81,9 +80,7 @@ The source already removed what it judged unfit from these variants.
 from torchms.data import Filter, LoaderSet, Source, auto_loader
 from torchms.data.loader import CoreMofVariant, Keep, Leaf
 
-pipeline = CoreMofVariant("asr", children=(
-    Keep(Filter(max_atoms=500), children=(Leaf("asr"),)),
-))
+pipeline = CoreMofVariant(Keep(Leaf("asr"), Filter(max_atoms=500)), "asr")
 loader = auto_loader(
     Source("core-mof-2024", pipeline), LoaderSet(128, parts=["core-mof-2024/asr"])
 )

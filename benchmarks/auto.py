@@ -5,8 +5,8 @@ For a dataset and two chains of graph transforms, prints the configuration
 auto_loader detects, then the structures per second it gives, against the same
 loader with each storage forced, and against a plain DataLoader.
 
-    uv run python scripts/benchmark_auto.py datasets/mp_20/train.hdf5
-    uv run python scripts/benchmark_auto.py mp-20
+    uv run python benchmarks/auto.py datasets/mp_20/train.hdf5
+    uv run python benchmarks/auto.py mp-20
 """
 
 import argparse

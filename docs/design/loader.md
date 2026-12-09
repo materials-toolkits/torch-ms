@@ -336,7 +336,7 @@ Two arguments of `auto_loader` change how the config is found, without giving on
 | `probe=False` | the size of the large batches is not measured: 8,192 on a GPU of 16 GB or more, 2,048 otherwise |
 
 `detect_hardware()` returns what is detected, and `loader.hardware` what the loader saw.
-`scripts/benchmark_auto.py` measures `auto_loader` against each place of the dataset on your
+`benchmarks/auto.py` measures `auto_loader` against each place of the dataset on your
 machine and your file.
 
 ## Setting a loader up by hand
@@ -424,6 +424,6 @@ batches = large.split(128)                    # 64 batches of 128, with their gr
 
 | Script | Measures |
 |---|---|
-| `scripts/benchmark_auto.py` | `auto_loader` against each place of the dataset, and a plain loader |
-| `scripts/benchmark_loader.py` | reading, each graph transform, the number of workers, workers against GPU |
-| `scripts/benchmark_graph_gpu.py` | the size of the batches on a GPU, the operations of a call, `torch.compile` |
+| `benchmarks/auto.py` | `auto_loader` against each place of the dataset, and a plain loader |
+| `benchmarks/pipeline.py` | the loaders of a filtered and split dataset: a pipeline against filtering by hand |
+| `benchmarks/graph_gpu.py` | the size of the batches on a GPU, the operations of a call, `torch.compile` |

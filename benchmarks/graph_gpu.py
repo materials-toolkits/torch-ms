@@ -13,7 +13,7 @@ Measures, on a preprocessed HDF5 file and a GPU:
 
 Tables are printed in Markdown, and written to a file with --output.
 
-    uv run python scripts/benchmark_graph_gpu.py datasets/lematerial/unique.hdf5 \
+    uv run python benchmarks/graph_gpu.py datasets/lematerial/unique.hdf5 \
         --sample 1000000
 """
 

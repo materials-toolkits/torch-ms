@@ -53,7 +53,7 @@ The four labels (`total_energy`, `band_gap`, ...) are `NaN`.
 - Two molecules are kept with `mmff_converged` at 0.
 - **Charged molecules** are in the source (protonated amines, for instance) and are kept.
 - **No bond is stored**, as for every dataset: graphs are built from the positions.
-- **No split.** Papers draw their own, as a `Split((0.8, 0.1, 0.1))`, see
+- **No split.** Papers draw their own, as a `Split` of 0.8 / 0.1 / 0.1, see
   [Splitting](../guide/datasets.md#splitting-split).
 - **Licence.** The table comes from the repository of the paper (Apache 2.0); the molecules
   come from ZINC: free to use, significant portions not to be redistributed without written
@@ -69,7 +69,7 @@ The four labels (`total_energy`, `band_gap`, ...) are `NaN`.
 from torchms.data import Filter, LoaderSet, Source, auto_loader
 from torchms.data.loader import Keep, Leaf
 
-pipeline = Keep(Filter(equal={"mmff_converged": 1}), children=(Leaf("converged"),))
+pipeline = Keep(Leaf("converged"), Filter(equal={"mmff_converged": 1}))
 loader = auto_loader(
     Source("zinc250k", pipeline), LoaderSet(128, parts=["zinc250k/converged"])
 )

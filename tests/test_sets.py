@@ -18,7 +18,7 @@ from torchms.data import (
     auto_loader,
 )
 from torchms.data.loader import sources as sources_module
-from torchms.data.loader import Branch, Leaf, Node, Split
+from torchms.data.loader import Branch, Leaf, Node, Part, Split
 
 N = 40
 
@@ -29,7 +29,10 @@ def numbers(structures: Structures) -> list[int]:
 
 def train_val_test() -> Split:
     return Split(
-        (0.5, 0.25, 0.25), seed=0, children=(Leaf("train"), Leaf("val"), Leaf("test"))
+        Part(Leaf("train"), 0.5),
+        Part(Leaf("val"), 0.25),
+        Part(Leaf("test"), 0.25),
+        seed=0,
     )
 
 
@@ -137,7 +140,7 @@ class TestSets:
         assert max(every(loaders["val"])) < 100
 
     def test_leaves_of_different_names_in_a_set(self, crystals, molecules):
-        half = Split((0.5, 0.5), seed=1, children=(Leaf("unique"), Leaf("rest")))
+        half = Split(Part(Leaf("unique"), 0.5), Part(Leaf("rest"), 0.5), seed=1)
         loader = auto_loader(
             [
                 Source(crystals, train_val_test(), name="a"),
@@ -225,7 +228,7 @@ class TestOverlap:
             )
 
     def test_leaves_which_overlap(self, crystals):
-        branch = Branch(children=(Leaf("all"), train_val_test()))
+        branch = Branch(Leaf("all"), train_val_test())
         source = Source(crystals, branch, name="a")
 
         with pytest.raises(ValueError, match='"train" \\("a/all"\\) and "val"'):

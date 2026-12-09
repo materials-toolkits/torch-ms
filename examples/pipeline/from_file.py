@@ -1,6 +1,6 @@
 """Loaders of an HDF5 file, its structures selected by a pipeline written in YAML.
 
-    uv run python examples/pipeline_from_file/load.py my_structures.hdf5
+    uv run python examples/pipeline/from_file.py my_structures.hdf5
 
 The pipeline is pipeline.yaml, next to this script: at most 64 atoms, then a
 random split in train, val and test. The selections are computed on the first

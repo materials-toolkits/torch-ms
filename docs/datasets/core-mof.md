@@ -16,10 +16,9 @@ with the same name up to its suffix.
 from torchms.data.loader import Branch, CoreMofVariant, Leaf
 
 # the file holds both variants, 19,081 structures: keep one
-variants = Branch(children=(
-    CoreMofVariant("asr", children=(Leaf("asr"),)),
-    CoreMofVariant("fsr", children=(Leaf("fsr"),)),
-))
+variants = Branch(
+    CoreMofVariant(Leaf("asr"), "asr"), CoreMofVariant(Leaf("fsr"), "fsr")
+)
 selections = variants.select("core-mof")
 selections["asr"], selections["fsr"]   # the indices of each variant
 ```
@@ -51,11 +50,11 @@ The properties are the geometric ones of the table of the source, computed with 
 - **Very large cells.** One structure in ten has more than 690 atoms, 559 of `asr` have more
   than 1,000, and the largest has 10,560. The radius graph lists the pairs of atoms of a
   structure: at 5 Å a cell of 2,000 atoms takes 0.5 GB on a GPU, one of 5,000 atoms 3.3 GB.
-  Keep the smaller ones with `Keep(Filter(max_atoms=500))` or use batches of a few
+  Keep the smaller ones with `Keep(child, Filter(max_atoms=500))` or use batches of a few
   structures.
 - **Nothing is filtered.** The 1,877 structures of `asr` and the 1,053 of `fsr` that the
   source set apart as disordered are kept, with `disorder` set to 1.
-  `Keep(Filter(equal={"disorder": 0}))` keeps the others.
+  `Keep(child, Filter(equal={"disorder": 0}))` keeps the others.
 - **Experimental structures are not relaxed**, and hydrogens can be missing.
 - **Atoms are in the order of the files.** 8 files of `asr` and 7 of `fsr` are not in P1:
   their symmetry operations were applied by pymatgen.
@@ -74,9 +73,9 @@ at most 500 atoms.
 from torchms.data import Filter, LoaderSet, Source, auto_loader
 from torchms.data.loader import CoreMofVariant, Keep, Leaf
 
-pipeline = CoreMofVariant("asr", children=(
-    Keep(Filter(equal={"disorder": 0}, max_atoms=500), children=(Leaf("asr"),)),
-))
+pipeline = CoreMofVariant(
+    Keep(Leaf("asr"), Filter(equal={"disorder": 0}, max_atoms=500)), "asr"
+)
 loader = auto_loader(Source("core-mof", pipeline), LoaderSet(128, parts=["core-mof/asr"]))
 ```
 
