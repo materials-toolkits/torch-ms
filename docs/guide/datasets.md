@@ -200,7 +200,7 @@ tracked like the one of the nodes: when it changes, the selections are computed 
 
 ### Splitting: `Split`
 
-`Split` cuts its selection at random in parts of the fractions given, one child per part:
+`Split` cuts its selection at random in parts of the ratios given, one child per part:
 
 ```{.python notest}
 split = Split(
@@ -247,7 +247,7 @@ file.
 
 `pipeline.save("pipeline.yaml")` writes a pipeline, `Node.load("pipeline.yaml")` reads it back.
 A node is the import path of its class with its settings then its children, as its
-constructor takes them (`child`, `nodes`, `parts` or `cases`), a condition the import path of
+constructor takes them (`child`, `nodes` or `cases`), a condition the import path of
 its class with the settings which differ from their defaults, an output its name:
 
 ```yaml

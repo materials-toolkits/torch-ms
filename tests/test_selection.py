@@ -896,15 +896,15 @@ class TestYaml:
             Keep(Output("a"), Local()).save(tmp_path / "pipeline.yaml")
 
 
-def split_of(fractions, seed=0, names=None):
-    """A Split of fractions, its outputs named by their positions by default."""
-    names = names or [str(index) for index in range(len(fractions))]
+def split_of(ratios, seed=0, names=None):
+    """A Split of ratios, its outputs named by their positions by default."""
+    names = names or [str(index) for index in range(len(ratios))]
 
-    return Split(*(Output(name) for name in names), ratios=fractions, seed=seed)
+    return Split(*(Output(name) for name in names), ratios=ratios, seed=seed)
 
 
-def train_val_test(fractions=(0.8, 0.1, 0.1), seed=0):
-    return split_of(fractions, seed, ["train", "val", "test"])
+def train_val_test(ratios=(0.8, 0.1, 0.1), seed=0):
+    return split_of(ratios, seed, ["train", "val", "test"])
 
 
 class TestSplit:
@@ -918,16 +918,16 @@ class TestSplit:
         assert sorted(together.tolist()) == list(range(N))
 
     @pytest.mark.parametrize(
-        "fractions", [(0.8, 0.1, 0.1), (0.5, 0.5), (1.0,), (0.3, 0.3, 0.3, 0.1)]
+        "ratios", [(0.8, 0.1, 0.1), (0.5, 0.5), (1.0,), (0.3, 0.3, 0.3, 0.1)]
     )
     @pytest.mark.parametrize("n", [0, 1, 10, 37, 1000])
-    def test_the_parts(self, n, fractions):
-        parts = split_of(fractions, seed=3).positions(n)
+    def test_the_parts(self, n, ratios):
+        parts = split_of(ratios, seed=3).positions(n)
 
-        assert len(parts) == len(fractions)
+        assert len(parts) == len(ratios)
         assert torch.cat(parts).sort().values.tolist() == list(range(n))
-        for part, fraction in zip(parts, fractions):
-            assert abs(len(part) - fraction * n) <= 1
+        for part, ratio in zip(parts, ratios):
+            assert abs(len(part) - ratio * n) <= 1
             assert (part[1:] > part[:-1]).all() and part.dtype == torch.int64
 
     def test_the_parts_of_the_selection(self, dataset, storage):
@@ -966,7 +966,7 @@ class TestSplit:
         assert drawn.tolist() != list(range(50))
 
     @pytest.mark.parametrize(
-        "fractions, message",
+        "ratios, message",
         [
             ((), "must have children"),
             ((1.5, -0.5), "positive"),
@@ -975,9 +975,9 @@ class TestSplit:
             ((0.7, 0.7), "sum to 1"),
         ],
     )
-    def test_wrong_fractions(self, fractions, message):
+    def test_wrong_ratios(self, ratios, message):
         with pytest.raises(ValueError, match=message):
-            split_of(fractions)
+            split_of(ratios)
 
     def test_one_ratio_per_child(self):
         with pytest.raises(ValueError, match="2 children, 3 ratios"):

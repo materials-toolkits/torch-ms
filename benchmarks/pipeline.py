@@ -42,7 +42,7 @@ from torchms.data.loader import AutoLoader, Keep, Output, Split
 from torchms.graph.transforms import AddRadiusGraph
 
 PARTS = ("train", "val", "test")
-FRACTIONS = (0.8, 0.1, 0.1)
+RATIOS = (0.8, 0.1, 0.1)
 # structures read at once by the manual filter
 READ_BATCH_SIZE = 4096
 # atomic numbers of the noble gases, He, Ne, Ar, Kr, Xe and Rn: removed
@@ -105,7 +105,7 @@ class Benchmark:
 
     def pipeline(self) -> Keep:
         """The pipeline of torchms: the condition, then the random split."""
-        split = Split(*(Output(part) for part in PARTS), ratios=FRACTIONS, seed=0)
+        split = Split(*(Output(part) for part in PARTS), ratios=RATIOS, seed=0)
 
         return Keep(split, self.condition)
 
@@ -131,7 +131,7 @@ class Benchmark:
 
         generator = torch.Generator().manual_seed(0)
         order = kept[torch.randperm(len(kept), generator=generator)]
-        ends = [round(sum(FRACTIONS[: i + 1]) * len(kept)) for i in range(2)]
+        ends = [round(sum(RATIOS[: i + 1]) * len(kept)) for i in range(2)]
 
         return [part.sort().values for part in order.tensor_split(ends)]
 
@@ -209,7 +209,7 @@ class Benchmark:
                 f"- kept: at most {self.args.max_atoms} atoms, without noble gas, "
                 f"at most {self.args.max_energy_above_hull:g} eV/atom above the "
                 "hull",
-                f"- split {' / '.join(f'{f:g}' for f in FRACTIONS)}",
+                f"- split {' / '.join(f'{f:g}' for f in RATIOS)}",
                 f"- batches of {self.args.batch_size} for train, "
                 f"{4 * self.args.batch_size} for val and test, transform {transform}",
                 f"- device: {self.device}, GPU: {gpu}, CPU: {os.cpu_count()} threads",

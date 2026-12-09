@@ -44,7 +44,7 @@ The nodes are:
 
 * Keep: one child, the structures which pass a condition;
 * Branch: the whole selection to every child, without reading it;
-* Split: a random part of the selection to each child, in given fractions,
+* Split: a random part of the selection to each child, in given ratios,
   without reading it: training, validation and test sets for instance;
 * ByProperty: each structure to the child of the value of one of its
   properties;
@@ -102,7 +102,7 @@ of one of these modules changed.
 
 A pipeline is saved to a YAML file and loaded from it (Node.save, Node.load).
 Each node is written as the import path of its class, with its settings then
-its children as its constructor takes them (child, nodes, parts or cases), a
+its children as its constructor takes them (child, nodes or cases), a
 condition as the import path of its class with the settings which differ from
 their defaults, and an output as its name:
 
