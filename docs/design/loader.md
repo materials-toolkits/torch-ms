@@ -92,6 +92,25 @@ graphs are built on the CPU. Reading MP-20 from its file, without transform:
 one, 16 at most, to read a file or to build graphs without GPU. The cores are the ones of
 the job under Slurm, not the ones of the node.
 
+### Open files
+
+A worker sends each tensor of a batch to the training process as a file descriptor, which
+stays open until the batch is used. A batch with its graphs has dozens of tensors, and
+several batches are on their way at once: under the soft limit of open files of a shell,
+1024 by default on many systems and lower on some, the loader fails after a few batches:
+
+```text
+RuntimeError: received 0 items of ancdata
+OSError: [Errno 24] Too many open files
+```
+
+`auto_loader` and `Node.select` call `Hardware.allow_open_files()` before they start
+workers. It raises the soft limit of the process to 65,536 with `resource.setrlimit`, or to
+the hard limit when it is lower: the hard limit is the one the system allows, which a process
+cannot raise. A limit already higher is kept, never lowered, and nothing is done on Windows.
+A `DataLoader` with workers made by hand needs the same call, see
+[A dataset in a `DataLoader`](#a-dataset-in-a-dataloader).
+
 ### Where the graphs are built
 
 A graph transform builds its graph on the device of the structures it is given. It can be
@@ -356,6 +375,15 @@ from torchms.data import load_dataset
 
 dataset = load_dataset("mp-20").with_transform(augment)
 loader = DataLoader(dataset, batch_size=128, shuffle=True, num_workers=8)
+```
+
+The workers send their batches as open files: call `Hardware.allow_open_files()` before a
+loader with workers, which `auto_loader` does for its own, see [Open files](#open-files).
+
+```{.python notest}
+from torchms.data.loader import Hardware
+
+Hardware.allow_open_files()  # the soft limit of open files, raised for the workers
 ```
 
 The loader batches `Structures` with `Structures.collate`, registered as the default collate

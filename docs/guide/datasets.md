@@ -690,6 +690,11 @@ for structures in OnDevice(loader, "cuda", AddRadiusGraph(5.0)):
     ...
 ```
 
+With workers, call `Hardware.allow_open_files()` of `torchms.data.loader` first, as
+`auto_loader` does: the workers send their batches as open files, and the default limit of a
+shell, often 1024, makes the loader fail with `received 0 items of ancdata` (see
+[Open files](../design/loader.md#open-files)).
+
 Several datasets in one loader, one after the other or in fixed shares, are made by
 `auto_loader`: see [Loader and graph construction](../design/loader.md) for how it loads
 them.

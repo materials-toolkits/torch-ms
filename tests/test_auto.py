@@ -1,8 +1,11 @@
 """Loader configured for the hardware at hand."""
 
+import resource
+import subprocess
 import sys
+import textwrap
 import types
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import pytest
 import torch
@@ -18,6 +21,7 @@ from torchms.data import (
     auto_loader,
     detect_hardware,
 )
+from torchms.data.loader import Keep, Leaf
 from torchms.data.loader import config as loader_config
 from torchms.data.loader import hardware
 from torchms.data.loader.config import auto_config, batch_candidates, probe_batch_size
@@ -257,6 +261,144 @@ class TestHardware:
 
         assert hardware.available_ram() is None
         assert detect_hardware("cpu").ram_available is None
+
+
+class FakeLimits:
+    """The resource module of a made-up process: its limits of open files."""
+
+    RLIMIT_NOFILE = resource.RLIMIT_NOFILE
+    RLIM_INFINITY = resource.RLIM_INFINITY
+
+    def __init__(self, soft: int, hard: int):
+        self.limits = (soft, hard)
+        self.set = 0
+
+    def getrlimit(self, kind):
+        assert kind == self.RLIMIT_NOFILE
+        return self.limits
+
+    def setrlimit(self, kind, limits):
+        assert kind == self.RLIMIT_NOFILE
+        self.limits = limits
+        self.set += 1
+
+
+class TestOpenFiles:
+    """Hardware.allow_open_files: enough open files for the workers of a DataLoader.
+
+    Why it exists: a worker of a DataLoader sends each tensor of a batch to the
+    training process as a file descriptor, open until the batch is used. A
+    batch with its graphs has dozens of tensors, and several batches are on
+    their way: under the soft limit of open files of a shell, often 1024 and
+    lower, the loader fails with "RuntimeError: received 0 items of ancdata".
+    auto_loader and Node.select raise the soft limit before they start
+    workers; the limit is raised, never lowered, and never above the hard one.
+    """
+
+    def limits(self, monkeypatch, soft: int, hard: int) -> FakeLimits:
+        fake = FakeLimits(soft, hard)
+        monkeypatch.setattr(hardware, "resource", fake)
+
+        return fake
+
+    def test_a_low_limit_is_raised(self, monkeypatch):
+        fake = self.limits(monkeypatch, 1024, 2**19)
+
+        assert Hardware.allow_open_files() == hardware.OPEN_FILES
+        assert fake.limits == (hardware.OPEN_FILES, 2**19)
+
+    def test_up_to_the_hard_limit(self, monkeypatch):
+        fake = self.limits(monkeypatch, 256, 4096)
+
+        assert Hardware.allow_open_files() == 4096
+        assert fake.limits == (4096, 4096)
+
+    def test_an_unlimited_hard_limit(self, monkeypatch):
+        fake = self.limits(monkeypatch, 1024, resource.RLIM_INFINITY)
+
+        assert Hardware.allow_open_files() == hardware.OPEN_FILES
+        assert fake.limits == (hardware.OPEN_FILES, resource.RLIM_INFINITY)
+
+    @pytest.mark.parametrize(
+        "soft", [hardware.OPEN_FILES, 2**19, resource.RLIM_INFINITY]
+    )
+    def test_a_higher_limit_is_kept(self, monkeypatch, soft):
+        """A process which allows more files keeps its limit: it is never lowered."""
+        fake = self.limits(monkeypatch, soft, resource.RLIM_INFINITY)
+
+        assert Hardware.allow_open_files() == soft
+        assert fake.limits == (soft, resource.RLIM_INFINITY) and fake.set == 0
+
+    def test_a_hard_limit_already_reached(self, monkeypatch):
+        fake = self.limits(monkeypatch, 512, 512)
+
+        assert Hardware.allow_open_files() == 512
+        assert fake.set == 0
+
+    def test_without_limits(self, monkeypatch):
+        """Windows has no resource module: nothing to raise."""
+        monkeypatch.setattr(hardware, "resource", None)
+
+        assert Hardware.allow_open_files() == -1
+
+    def test_raised_before_the_workers_start(self, hdf5, monkeypatch):
+        calls = []
+        monkeypatch.setattr(Hardware, "allow_open_files", lambda: calls.append(1))
+
+        with_workers = LoaderConfig("file", 4, 1, "device")
+        auto_loader(hdf5.hdf5_file, LoaderSet(4, config=with_workers), device="cpu")
+        assert len(calls) == 1
+
+        Keep(Leaf("a"), Every()).select(hdf5, cache=False, config=with_workers)
+        assert len(calls) == 2
+
+        # no worker, nothing to raise
+        without = LoaderConfig("file", 4, 0, "device")
+        auto_loader(hdf5.hdf5_file, LoaderSet(4, config=without), device="cpu")
+        Keep(Leaf("a"), Every()).select(hdf5, cache=False, config=without)
+        assert len(calls) == 2
+
+    @pytest.mark.timeout(120)
+    def test_workers_under_a_low_limit(self, hdf5):
+        """The failure it prevents: workers building graphs, 64 open files allowed."""
+        script = textwrap.dedent(f"""
+            import resource
+            from torchms.data import LoaderConfig, LoaderSet, auto_loader
+            from torchms.graph.transforms import AddRadiusGraph, AddTriplets
+
+            resource.setrlimit(
+                resource.RLIMIT_NOFILE,
+                (64, resource.getrlimit(resource.RLIMIT_NOFILE)[1]),
+            )
+            graphs = AddRadiusGraph(3.0, geometry=True)
+            loader = auto_loader(
+                {str(hdf5.hdf5_file)!r},
+                LoaderSet(
+                    1,
+                    transform=lambda s: AddTriplets()(graphs(s)),
+                    config=LoaderConfig("file", 1, 4, "workers"),
+                ),
+                device="cpu",
+            )
+            for epoch in range(3):
+                for structures in loader:
+                    pass
+            print("ok")
+            """)
+        run = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, check=False
+        )
+
+        assert run.returncode == 0, run.stderr[-2000:]
+        assert run.stdout.strip() == "ok"
+
+
+@dataclass(frozen=True)
+class Every:
+    """A condition which keeps every structure."""
+
+    def __call__(self, structures: Structures) -> torch.Tensor:
+        return torch.ones(len(structures.num_atoms), dtype=torch.bool)
 
 
 class TestSource:
