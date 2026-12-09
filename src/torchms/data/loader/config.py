@@ -89,14 +89,6 @@ class LoaderConfig:
         return "\n".join(lines + [f"- {reason}" for reason in self.reasons])
 
 
-def megabytes(size: float) -> str:
-    """A size in bytes, written in MB or GB."""
-    if size >= 2**30:
-        return f"{size / 2**30:.1f} GB"
-
-    return f"{size / 2**20:.0f} MB"
-
-
 def batch_candidates(
     batch_size: int, n_structures: int, limit: int = MAX_BATCH_SIZE
 ) -> list[int]:
@@ -167,7 +159,7 @@ def auto_config(
     """
     reasons = []
     gpu = hardware.device.type == "cuda"
-    size = megabytes(dataset_bytes)
+    size = Hardware.megabytes(dataset_bytes)
 
     if storage is not None:
         reasons.append(f"dataset {storage}: given")
@@ -179,7 +171,7 @@ def auto_config(
         storage = "gpu"
         reasons.append(
             f"dataset on the GPU: {size} is at most {GPU_SHARE:.0%} of the "
-            f"{megabytes(hardware.gpu_free)} free on it"
+            f"{Hardware.megabytes(hardware.gpu_free)} free on it"
         )
     elif (
         hardware.ram_available is not None
@@ -188,7 +180,7 @@ def auto_config(
         storage = "ram"
         reasons.append(
             f"dataset in RAM: {size} is at most {RAM_SHARE:.0%} of the "
-            f"{megabytes(hardware.ram_available)} available"
+            f"{Hardware.megabytes(hardware.ram_available)} available"
             + (", and too large for the GPU" if gpu else "")
         )
     else:
@@ -218,7 +210,7 @@ def auto_config(
     reasons.append(
         f"graphs built on the GPU by batches of {large}, split in batches of "
         f"{batch_size}: default for a GPU of "
-        f"{megabytes(hardware.gpu_total or 0)}"
+        f"{Hardware.megabytes(hardware.gpu_total or 0)}"
     )
 
     return LoaderConfig(storage, large, workers, "device", reasons)
@@ -279,11 +271,11 @@ def probe_batch_size(
         per_structure = statistics.median(times) / size
         line = (
             f"batches of {size}: {1 / per_structure:,.0f} structures/s, "
-            f"{megabytes(memory)}"
+            f"{Hardware.megabytes(memory)}"
         )
 
         if memory > budget:
-            lines.append(line + f", over the {megabytes(budget)} allowed")
+            lines.append(line + f", over the {Hardware.megabytes(budget)} allowed")
             break
 
         lines.append(line)

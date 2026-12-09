@@ -11,10 +11,20 @@ from pathlib import Path
 
 import torch
 
+try:
+    import resource
+except ImportError:  # Windows: no limit of open files to raise
+    resource = None  # type: ignore[assignment]
+
 MEMINFO = Path("/proc/meminfo")
 # the cgroup of this process, and where the limits of the cgroups are
 PROC_CGROUP = Path("/proc/self/cgroup")
 CGROUP_ROOT = Path("/sys/fs/cgroup")
+
+# files a process with DataLoader workers may open, at least when the system
+# allows it: each tensor of a batch of a worker comes as a file descriptor,
+# open until the batch is used, and a batch with its graphs has dozens
+OPEN_FILES = 2**16
 
 
 @dataclass(frozen=True)
@@ -36,6 +46,78 @@ class Hardware:
     gpu_name: str | None = None
     gpu_free: int | None = None
     gpu_total: int | None = None
+
+    def __str__(self) -> str:
+        """What was detected, one line each: the device, the CPU cores, the RAM.
+
+        Examples:
+            >>> print(Hardware(8, 16 * 2**30, torch.device("cpu")))
+            device: cpu
+            CPU:    8 cores
+            RAM:    16.0 GB available
+            >>> print(Hardware(
+            ...     32, None, torch.device("cuda"), "H100", 60 * 2**30, 80 * 2**30
+            ... ))
+            device: cuda, H100, 60.0 GB free of 80.0 GB
+            CPU:    32 cores
+            RAM:    unknown
+        """
+        device = f"device: {self.device}"
+        if self.gpu_name is not None:
+            device += f", {self.gpu_name}"
+        if self.gpu_free is not None and self.gpu_total is not None:
+            free = Hardware.megabytes(self.gpu_free)
+            total = Hardware.megabytes(self.gpu_total)
+            device += f", {free} free of {total}"
+
+        cores = f"{self.cpus} core" + ("s" if self.cpus != 1 else "")
+        if self.ram_available is None:
+            ram = "unknown"
+        else:
+            ram = f"{Hardware.megabytes(self.ram_available)} available"
+
+        return "\n".join([device, f"CPU:    {cores}", f"RAM:    {ram}"])
+
+    @staticmethod
+    def allow_open_files() -> int:
+        """Raise the soft limit of open files, for the workers of a DataLoader.
+
+        The batches of the workers come as file descriptors: under the soft
+        limit of a shell, often 1024 and lower, a loader fails with "received
+        0 items of ancdata". The soft limit is raised to OPEN_FILES, or to the
+        hard limit when it is lower; it is never lowered.
+
+        Returns:
+            The soft limit of open files of the process, after it; -1 on a
+            system without it (Windows).
+
+        Examples:
+            >>> Hardware.allow_open_files() >= 1024
+            True
+        """
+        if resource is None:
+            return -1
+
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        wanted = OPEN_FILES if hard == resource.RLIM_INFINITY else min(OPEN_FILES, hard)
+        if soft != resource.RLIM_INFINITY and soft < wanted:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
+            soft = wanted
+
+        return soft
+
+    @staticmethod
+    def megabytes(size: float) -> str:
+        """A size in bytes, written in MB or GB.
+
+        Examples:
+            >>> Hardware.megabytes(512 * 2**20), Hardware.megabytes(3 * 2**30)
+            ('512 MB', '3.0 GB')
+        """
+        if size >= 2**30:
+            return f"{size / 2**30:.1f} GB"
+
+        return f"{size / 2**20:.0f} MB"
 
 
 def read_bytes(path: Path) -> int | None:

@@ -32,6 +32,7 @@ from torch.utils.data import DataLoader
 
 from torchms.data import HDF5Dataset, OnDevice, Structures
 from torchms.data.augmentation import Compose
+from torchms.data.loader import Hardware
 from torchms.graph.cutoff import cutoff
 from torchms.graph.transforms import AddQuadruplets, AddRadiusGraph, AddTriplets
 
@@ -213,6 +214,8 @@ class Benchmark:
     ) -> float:
         """Structures per second arriving on the GPU from a DataLoader."""
         dataset = HDF5Dataset(self.args.file, transform=transform)
+        # the batches of the workers come as open files: a shell allows few
+        Hardware.allow_open_files()
         loader = DataLoader(
             dataset, batch_size=batch_size, shuffle=True, num_workers=workers
         )

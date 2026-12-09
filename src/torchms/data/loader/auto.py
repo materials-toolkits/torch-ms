@@ -250,6 +250,9 @@ class AutoLoader:
             if isinstance(self.dataset, MixedDataset):
                 sampler = EpochOrder(self.dataset, shuffle, generator)
 
+            if config.num_workers > 0:
+                Hardware.allow_open_files()
+
             self.loader = DataLoader(
                 self.dataset,
                 batch_size=config.loader_batch_size,

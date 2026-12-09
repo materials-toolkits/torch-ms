@@ -25,7 +25,7 @@ from torchms.config import InvalidConfig, _build
 from torchms.data.batching import Structures
 from torchms.data.datasets import DatasetLike, resolve_source
 from torchms.data.loader.config import LoaderConfig, detect_config, place
-from torchms.data.loader.hardware import detect_hardware
+from torchms.data.loader.hardware import Hardware, detect_hardware
 from torchms.data.loader.selections import Dataset, Selection, Selections
 
 # structures of the batches given to the nodes, at least, when the
@@ -166,11 +166,15 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         """
         # the structures of the selection in its order: the columns of the
         # masks of the batches, put end to end, are the ones of the selection
+        workers = config.num_workers if config.storage == "file" else 0
+        if workers > 0:
+            Hardware.allow_open_files()
+
         loader = DataLoader(
             dataset,
             batch_size=config.loader_batch_size,
             sampler=selection.indices.tolist(),
-            num_workers=config.num_workers if config.storage == "file" else 0,
+            num_workers=workers,
         )
 
         masks = [torch.zeros(len(self.children), 0, dtype=torch.bool)]
