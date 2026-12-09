@@ -97,7 +97,7 @@ val = auto_loader(crystals["val"], molecules["val"], batch_size=512)
 ```
 
 Datasets are complete and unfiltered: unphysical labels of the sources are kept, drop them
-with a `Keep(Filter(...))` of a pipeline or when preprocessing. Missing labels are NaN.
+with a `Keep(child, Filter(...))` of a pipeline or when preprocessing. Missing labels are NaN.
 `Unique(child)` drops the duplicates
 marked by the source (OQMD) or sharing a fingerprint (LeMat-Bulk), keeping the structure with
 the lowest energy. The dataset cards describe the selection, the labels and

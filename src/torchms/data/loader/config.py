@@ -50,8 +50,8 @@ MAX_BATCH_SIZE = 8192
 class LoaderConfig:
     """How a dataset is loaded, see auto_loader.
 
-    The device of the batches is the one of auto_loader, and their size the
-    batch size of its set: a configuration says how they are made.
+    The device and the size of the batches are the ones given to auto_loader:
+    a configuration says how they are made.
 
     Attributes:
         storage: Where the dataset lives: "gpu" in the memory of the GPU,

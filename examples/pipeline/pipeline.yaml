@@ -1,5 +1,6 @@
 # The selections of a dataset: at most 64 atoms, then split at random.
-# Written by pipeline.save("pipeline.yaml"), read by Node.load or by Source.
+# Written by pipeline.save("pipeline.yaml"), read by Node.load, or by
+# load_dataset(file, select="pipeline.yaml").
 torchms.data.loader.node.Keep:
   condition:
     torchms.data.filters.Filter:

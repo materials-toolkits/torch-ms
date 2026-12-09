@@ -4,7 +4,6 @@ import dataclasses
 
 import pytest
 import torch
-from helpers.loaders import Loaders
 from torch.utils.data import DataLoader
 
 from torchms.data import (
@@ -166,13 +165,13 @@ class TestSubset:
         subset = hdf5.subset(index)
         source = subset if storage == "file" else InMemoryDataset.from_hdf5(subset)
 
-        loader = Loaders.one(source, batch_size=4, device="cpu")
+        loader = auto_loader(source, batch_size=4, device="cpu")
         seen = [n for batch in loader for n in numbers(batch)]
 
         assert len(loader) == 3 and sorted(seen) == index
 
 
-class TestPart:
+class TestOutput:
     def test_auto_loader_of_a_part(self, hdf5):
         keep = Keep(Output("a"), Filter(known=("total_energy",)))
         outputs = load_dataset(hdf5.hdf5_file, select=keep)
@@ -280,7 +279,7 @@ class TestSameEverywhere:
         condition = Filter(equal={"odd": 0}, max_atoms=5)
 
         part = kept(dataset, condition)
-        loader = Loaders.one(part, batch_size=4, device=device)
+        loader = auto_loader(part, batch_size=4, device=device)
         batches = list(loader)
 
         assert sorted(n for batch in batches for n in numbers(batch)) == numbers(

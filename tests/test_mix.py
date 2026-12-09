@@ -281,7 +281,7 @@ class TestAutoLoader:
             self.train_loader(files, batch_size=8, counts=(2, 6))
 
 
-class TestSources:
+class TestNames:
     """Each structure keeps the dataset it comes from, by position and by name."""
 
     def test_concat(self, crystals, molecules):
@@ -339,8 +339,6 @@ class TestSources:
         mixed = MixedDataset.of(named, [2, 3])
 
         assert mixed.sources == ("crystals", "molecules")
-        renamed = MixedDataset.of([crystals, molecules], [2, 3], names=["c", "m"])
-        assert renamed.sources == ("c", "m")
         for batch in mixed.batches(5, shuffle=True):
             assert batch.source.tolist() == [0, 0, 1, 1, 1]
 

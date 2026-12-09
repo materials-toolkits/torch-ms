@@ -571,7 +571,6 @@ class MixedDataset(InMemoryDataset):
         counts: Sequence[int],
         epoch: Epoch = "shortest",
         *,
-        names: Sequence[str] | None = None,
         transform: Callable[[Structures], Structures] | None = None,
     ) -> "MixedDataset":
         """Mix datasets, with a fixed number of structures of each one per batch.
@@ -588,7 +587,6 @@ class MixedDataset(InMemoryDataset):
                 a random order the larger datasets give other structures at each
                 epoch. "longest": when every structure of every dataset has been
                 given, the smaller datasets are gone through several times.
-            names: Names of the sources, see InMemoryDataset.concat.
             transform: Optional transform applied to each batch of structures.
 
         Returns:
@@ -613,7 +611,7 @@ class MixedDataset(InMemoryDataset):
             >>> len(list(mixed.batches(3))), mixed.epoch_size()
             (10, 30)
         """
-        together = InMemoryDataset.concat(datasets, names=names)
+        together = InMemoryDataset.concat(datasets)
         sizes = [len(dataset) for dataset in datasets]
 
         return cls(
