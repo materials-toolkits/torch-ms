@@ -18,7 +18,7 @@ from torchms.data import (
 )
 from torchms.data import hdf5 as hdf5_module
 from torchms.data.loader.config import dataset_size
-from torchms.data.loader import Keep, Leaf, Part, Split
+from torchms.data.loader import Keep, Output, Part, Split
 
 N = 40
 
@@ -175,7 +175,7 @@ class TestSubset:
 
 class TestPart:
     def test_auto_loader_of_a_part(self, hdf5):
-        keep = Keep(Leaf("a"), Filter(known=("total_energy",)))
+        keep = Keep(Output("a"), Filter(known=("total_energy",)))
         loader = auto_loader(
             Source(hdf5.hdf5_file, keep, name="data"),
             LoaderSet(4, parts=["data/a"]),
@@ -187,7 +187,7 @@ class TestPart:
         ]
 
     def test_a_part_and_a_file(self, hdf5):
-        keep = Keep(Leaf("a"), Filter(maximum={"number": 2}))
+        keep = Keep(Output("a"), Filter(maximum={"number": 2}))
         part = hdf5.subset(keep.select(hdf5, cache=False)["a"])
         loader = auto_loader(
             [Source(part, name="a"), hdf5.hdf5_file], LoaderSet(4), device="cpu"
@@ -235,7 +235,7 @@ CONDITIONS = {
 
 def kept(dataset, condition: Filter):
     """The part of a dataset a Keep of the condition gives."""
-    keep = Keep(Leaf("kept"), condition)
+    keep = Keep(Output("kept"), condition)
 
     return dataset.subset(keep.select(dataset, cache=False)["kept"])
 
@@ -270,7 +270,7 @@ class TestSameEverywhere:
         # a split of what a Keep kept: indices of the part
         crystals = kept(dataset, Filter(periodic=True))
         expected = kept(hdf5, Filter(periodic=True))
-        split = Split(Part(Leaf("a"), 0.6), Part(Leaf("b"), 0.4), seed=1)
+        split = Split(Part(Output("a"), 0.6), Part(Output("b"), 0.4), seed=1)
         selections = split.select(expected, cache=False)
 
         for name in selections.names():

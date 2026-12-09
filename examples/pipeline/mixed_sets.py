@@ -18,7 +18,7 @@ import argparse
 import torch
 
 from torchms.data import Filter, LoaderSet, Source, auto_loader
-from torchms.data.loader import Branch, Keep, Leaf, Part, Split, StandardSplit
+from torchms.data.loader import Branch, Keep, Output, Part, Split, StandardSplit
 from torchms.graph.transforms import AddRadiusGraph
 
 NOBLE_GASES = (2, 10, 18, 36, 54, 86)
@@ -42,22 +42,22 @@ lematerial = Keep(
     Branch(
         Keep(
             Split(
-                Part(Leaf("train"), 0.8),
-                Part(Leaf("val"), 0.1),
-                Part(Leaf("test"), 0.1),
+                Part(Output("train"), 0.8),
+                Part(Output("val"), 0.1),
+                Part(Output("test"), 0.1),
                 seed=0,
             ),
             Filter(max_atoms=args.max_atoms),
         ),
-        Keep(Leaf("large"), Filter(min_atoms=args.max_atoms + 1, max_atoms=64)),
+        Keep(Output("large"), Filter(min_atoms=args.max_atoms + 1, max_atoms=64)),
     ),
     stable,
 )
 
 # mp-20: its published split
-mp20 = StandardSplit(Leaf("train"), Leaf("val"), Leaf("test"))
+mp20 = StandardSplit(Output("train"), Output("val"), Output("test"))
 
-# the parts of a source are "<name>/<leaf>"
+# the parts of a source are "<name>/<output>"
 graphs = AddRadiusGraph(5.0)
 train, val = auto_loader(
     [

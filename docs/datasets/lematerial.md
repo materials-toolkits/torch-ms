@@ -15,10 +15,10 @@ Structures have 1 to 444 atoms (median 6).
 
 ```{.python notest}
 from torchms.data import LoaderSet, Source, auto_loader
-from torchms.data.loader import Leaf, Unique
+from torchms.data.loader import Output, Unique
 
 # one structure per fingerprint: 4,927,038 of 5,335,299
-pipeline = Unique(Leaf("unique"))
+pipeline = Unique(Output("unique"))
 loader = auto_loader(
     Source("lematerial", pipeline), LoaderSet(128, parts=["lematerial/unique"])
 )
@@ -76,9 +76,9 @@ one structure per fingerprint with `Unique`.
 
 ```{.python notest}
 from torchms.data import Filter, LoaderSet, Source, auto_loader
-from torchms.data.loader import Keep, Leaf, Unique
+from torchms.data.loader import Keep, Output, Unique
 
-pipeline = Keep(Unique(Leaf("unique")), Filter(maximum={"total_energy": 0.0}))
+pipeline = Keep(Unique(Output("unique")), Filter(maximum={"total_energy": 0.0}))
 loader = auto_loader(
     Source("lematerial", pipeline), LoaderSet(128, parts=["lematerial/unique"])
 )

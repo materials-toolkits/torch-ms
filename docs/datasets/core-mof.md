@@ -13,11 +13,11 @@ In `fsr` the solvent bound to the metals is kept. Most structures of `fsr` are a
 with the same name up to its suffix.
 
 ```{.python notest}
-from torchms.data.loader import Branch, CoreMofVariant, Leaf
+from torchms.data.loader import Branch, CoreMofVariant, Output
 
 # the file holds both variants, 19,081 structures: keep one
 variants = Branch(
-    CoreMofVariant(Leaf("asr"), "asr"), CoreMofVariant(Leaf("fsr"), "fsr")
+    CoreMofVariant(Output("asr"), "asr"), CoreMofVariant(Output("fsr"), "fsr")
 )
 selections = variants.select("core-mof")
 selections["asr"], selections["fsr"]   # the indices of each variant
@@ -71,10 +71,10 @@ at most 500 atoms.
 
 ```{.python notest}
 from torchms.data import Filter, LoaderSet, Source, auto_loader
-from torchms.data.loader import CoreMofVariant, Keep, Leaf
+from torchms.data.loader import CoreMofVariant, Keep, Output
 
 pipeline = CoreMofVariant(
-    Keep(Leaf("asr"), Filter(equal={"disorder": 0}, max_atoms=500)), "asr"
+    Keep(Output("asr"), Filter(equal={"disorder": 0}, max_atoms=500)), "asr"
 )
 loader = auto_loader(Source("core-mof", pipeline), LoaderSet(128, parts=["core-mof/asr"]))
 ```

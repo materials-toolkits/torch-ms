@@ -64,7 +64,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--source", default="mp-20", help="HDF5 file, or name of a published dataset")
+    parser.add_argument(
+        "--source", default="mp-20", help="HDF5 file, or name of a published dataset"
+    )
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--seconds", type=float, default=8.0, help="per measure")
     args = parser.parse_args()

@@ -35,9 +35,9 @@ structure of lematerial is kept without its duplicates, the variant of a
 structure of core-mof. A pipeline gives each one back:
 
 ```python
-from torchms.data.loader import Leaf, StandardSplit
+from torchms.data.loader import Output, StandardSplit
 
-split = StandardSplit(Leaf("train"), Leaf("val"), Leaf("test"))
+split = StandardSplit(Output("train"), Output("val"), Output("test"))
 train, val = auto_loader(
     Source("mp-20", split),
     [LoaderSet(128, parts=["mp-20/train"]), LoaderSet(512, parts=["mp-20/val"])],
@@ -96,18 +96,18 @@ class DatasetAlias:
 
         Examples:
             >>> DATASETS["core-mof"].pipeline("fsr")
-            'CoreMofVariant(Leaf("fsr"), "fsr")'
+            'CoreMofVariant(Output("fsr"), "fsr")'
             >>> DATASETS["mp-20"].pipeline("val")
-            'StandardSplit(Leaf("train"), Leaf("val"), Leaf("test"))'
+            'StandardSplit(Output("train"), Output("val"), Output("test"))'
         """
         if self.given_by == "StandardSplit":
-            leaves = ", ".join(f'Leaf("{name}")' for name in self.files)
-            return f"StandardSplit({leaves})"
+            outputs = ", ".join(f'Output("{name}")' for name in self.files)
+            return f"StandardSplit({outputs})"
 
         if self.given_by == "Unique":
-            return f'Unique(Leaf("{file}"))'
+            return f'Unique(Output("{file}"))'
 
-        return f'{self.given_by}(Leaf("{file}"), "{file}")'
+        return f'{self.given_by}(Output("{file}"), "{file}")'
 
 
 _PARTS = ("train", "val", "test")

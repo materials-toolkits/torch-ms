@@ -12,10 +12,10 @@ Castelli et al. (2012).
 
 ```{.python notest}
 from torchms.data import LoaderSet, Source, auto_loader
-from torchms.data.loader import Leaf, StandardSplit
+from torchms.data.loader import Output, StandardSplit
 
 # the published split, selected from the name: every structure is in one file
-split = StandardSplit(Leaf("train"), Leaf("val"), Leaf("test"))
+split = StandardSplit(Output("train"), Output("val"), Output("test"))
 train, val, test = auto_loader(
     Source("perov-5", split),
     [

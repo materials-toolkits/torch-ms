@@ -13,10 +13,10 @@ Structures have 1 to 312 atoms (median 6).
 
 ```{.python notest}
 from torchms.data import LoaderSet, Source, auto_loader
-from torchms.data.loader import Leaf, Unique
+from torchms.data.loader import Output, Unique
 
 # one structure per entry, 1,407,269; without the duplicates marked by OQMD: 1,259,553
-pipeline = Unique(Leaf("unique"))
+pipeline = Unique(Output("unique"))
 loader = auto_loader(Source("oqmd", pipeline), LoaderSet(128, parts=["oqmd/unique"]))
 ```
 
@@ -72,10 +72,10 @@ lowest energy per atom of each group (the original entry when energies are exact
 
 ```{.python notest}
 from torchms.data import Filter, LoaderSet, Source, auto_loader
-from torchms.data.loader import Keep, Leaf, Unique
+from torchms.data.loader import Keep, Output, Unique
 
 clean = Filter(maximum={"total_energy": 0.0, "energy_above_hull": 5.0})
-pipeline = Keep(Unique(Leaf("unique")), clean)
+pipeline = Keep(Unique(Output("unique")), clean)
 loader = auto_loader(Source("oqmd", pipeline), LoaderSet(128, parts=["oqmd/unique"]))
 ```
 

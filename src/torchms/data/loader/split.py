@@ -27,8 +27,8 @@ class Part:
         fraction: Share of the selection given to it, positive.
 
     Examples:
-        >>> from torchms.data.loader import Leaf
-        >>> Part(Leaf("train"), 0.8).to_mapping()
+        >>> from torchms.data.loader import Output
+        >>> Part(Output("train"), 0.8).to_mapping()
         {'node': 'train', 'fraction': 0.8}
     """
 
@@ -71,8 +71,8 @@ class Part:
 class Split(Node):
     """Cut the selection at random in parts of given fractions, one per child.
 
-    Each child is given with its fraction, as a Part:
-    Split(Part(Leaf("train"), 0.8), Part(Leaf("val"), 0.1), Part(Leaf("test"), 0.1)).
+    Each child is given with its fraction, as a Part: Split(Part(Output("train"),
+    0.8), Part(Output("val"), 0.1), Part(Output("test"), 0.1)).
 
     The structures are not read: the parts depend only on the number of
     structures of the selection, the fractions and the seed, see positions.
@@ -88,8 +88,8 @@ class Split(Node):
         seed: Seed of the random order of the structures.
 
     Examples:
-        >>> from torchms.data.loader import Leaf
-        >>> split = Split(Part(Leaf("train"), 0.8), Part(Leaf("test"), 0.2))
+        >>> from torchms.data.loader import Output
+        >>> split = Split(Part(Output("train"), 0.8), Part(Output("test"), 0.2))
         >>> split
         Split(fractions=(0.8, 0.2), seed=0)
         >>> split.routes()["test"]
@@ -154,8 +154,8 @@ class Split(Node):
             The positions of each part, on the CPU, in ascending order.
 
         Examples:
-            >>> from torchms.data.loader import Leaf
-            >>> split = Split(Part(Leaf("train"), 0.8), Part(Leaf("test"), 0.2))
+            >>> from torchms.data.loader import Output
+            >>> split = Split(Part(Output("train"), 0.8), Part(Output("test"), 0.2))
             >>> train, test = split.positions(10)
             >>> len(train), len(test)
             (8, 2)

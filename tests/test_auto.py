@@ -21,7 +21,7 @@ from torchms.data import (
     auto_loader,
     detect_hardware,
 )
-from torchms.data.loader import Keep, Leaf
+from torchms.data.loader import Keep, Output
 from torchms.data.loader import config as loader_config
 from torchms.data.loader import hardware
 from torchms.data.loader.config import auto_config, batch_candidates, probe_batch_size
@@ -349,13 +349,13 @@ class TestOpenFiles:
         auto_loader(hdf5.hdf5_file, LoaderSet(4, config=with_workers), device="cpu")
         assert len(calls) == 1
 
-        Keep(Leaf("a"), Every()).select(hdf5, cache=False, config=with_workers)
+        Keep(Output("a"), Every()).select(hdf5, cache=False, config=with_workers)
         assert len(calls) == 2
 
         # no worker, nothing to raise
         without = LoaderConfig("file", 4, 0, "device")
         auto_loader(hdf5.hdf5_file, LoaderSet(4, config=without), device="cpu")
-        Keep(Leaf("a"), Every()).select(hdf5, cache=False, config=without)
+        Keep(Output("a"), Every()).select(hdf5, cache=False, config=without)
         assert len(calls) == 2
 
     @pytest.mark.timeout(120)

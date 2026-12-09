@@ -10,7 +10,7 @@ import pytest
 import torch
 
 from torchms.data import HDF5Dataset, Structures
-from torchms.data.loader import CoreMofVariant, Leaf, Unique
+from torchms.data.loader import CoreMofVariant, Output, Unique
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
 
@@ -55,7 +55,7 @@ class TestMark:
         assert marking.verify(rows) == 4
 
         dataset = HDF5Dataset(marking.destination)
-        selections = Unique(Leaf("unique")).select(dataset, cache=False)
+        selections = Unique(Output("unique")).select(dataset, cache=False)
         assert selections["unique"].tolist() == [0, 3, 4, 8]
 
     def test_a_structure_which_is_not_in_all(self, tmp_path, monkeypatch, unique_files):
@@ -99,5 +99,5 @@ class TestMerge:
             assert data_file["properties/variant"][:].tolist() == [0, 0, 0, 1, 1]
 
         dataset = HDF5Dataset(merge.destination)
-        fsr = CoreMofVariant(Leaf("fsr"), "fsr")
+        fsr = CoreMofVariant(Output("fsr"), "fsr")
         assert fsr.select(dataset, cache=False)["fsr"].tolist() == [3, 4]

@@ -70,17 +70,17 @@ parts, `"<source>/<selection>"`, mixed in fixed shares per batch:
 
 ```python
 from torchms.data import Filter, LoaderSet, Source, auto_loader
-from torchms.data.loader import Keep, Leaf, Part, Split, StandardSplit
+from torchms.data.loader import Keep, Output, Part, Split, StandardSplit
 
 # the published training set of MP-20
-mp20 = StandardSplit(Leaf("train"), Leaf("val"), Leaf("test"))
+mp20 = StandardSplit(Output("train"), Output("val"), Output("test"))
 
 # QM9 without its uncharacterized molecules, split at random
 qm9 = Keep(
     Split(
-        Part(Leaf("train"), 0.8),
-        Part(Leaf("val"), 0.1),
-        Part(Leaf("test"), 0.1),
+        Part(Output("train"), 0.8),
+        Part(Output("val"), 0.1),
+        Part(Output("test"), 0.1),
         seed=0,
     ),
     Filter(equal={"uncharacterized": 0}),

@@ -47,9 +47,9 @@ also drops the four structures without energy above the hull.
 
 ```{.python notest}
 from torchms.data import Filter, LoaderSet, Source, auto_loader
-from torchms.data.loader import Keep, Leaf
+from torchms.data.loader import Keep, Output
 
-pipeline = Keep(Leaf("stable"), Filter(max_energy_above_hull=0.1))
+pipeline = Keep(Output("stable"), Filter(max_energy_above_hull=0.1))
 loader = auto_loader(
     Source("materials-project", pipeline), LoaderSet(128, parts=["materials-project/stable"])
 )

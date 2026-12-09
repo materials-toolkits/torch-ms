@@ -1,4 +1,4 @@
-"""Nodes of a pipeline: Node, their base, and Leaf, Branch and Keep.
+"""Nodes of a pipeline: Node, their base, and Output, Branch and Keep.
 
 See torchms.data.loader.
 """
@@ -38,7 +38,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
     """A node of a pipeline: gives a part of its selection to each child.
 
     A subclass is a frozen dataclass whose fields are its settings, and which
-    defines assign, or evaluate for a node which reads nothing (Branch, Leaf).
+    defines assign, or evaluate for a node which reads nothing (Branch, Output).
     Its repr, without its children, says what it does and is
     saved with the selections it makes (see Selection.steps): a field which
     does not change what assign gives is declared with repr=False.
@@ -66,7 +66,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
             below = structures.num_atoms < self.limit
             return torch.stack([below, ~below])
 
-    Below((Leaf("small"), Leaf("large")), limit=8)
+    Below((Output("small"), Output("large")), limit=8)
     ```
     """
 
@@ -338,7 +338,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         another.
 
         Examples:
-            >>> len(Leaf("a").digest())
+            >>> len(Output("a").digest())
             12
         """
         text = json.dumps(self.routes(), sort_keys=True)
@@ -349,7 +349,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         """Modules of the classes of the nodes of the pipeline.
 
         Examples:
-            >>> Branch(Leaf("a")).modules()
+            >>> Branch(Output("a")).modules()
             {'torchms.data.loader.node'}
         """
         found = {type(self).__module__}
@@ -484,7 +484,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         The settings of the node, then its children.
 
         Examples:
-            >>> Branch(Leaf("a"), Leaf("b")).to_mapping()
+            >>> Branch(Output("a"), Output("b")).to_mapping()
             {'torchms.data.loader.node.Branch': {'nodes': ['a', 'b']}}
         """
         settings: dict[str, Any] = {}
@@ -503,7 +503,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         of them.
 
         Examples:
-            >>> Node.holds_nodes((Leaf("a"), Leaf("b"))), Node.holds_nodes(0.5)
+            >>> Node.holds_nodes((Output("a"), Output("b"))), Node.holds_nodes(0.5)
             (True, False)
         """
         if isinstance(value, Node) or isinstance(getattr(value, "node", None), Node):
@@ -653,7 +653,7 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
         """A pipeline from what YAML reads, see to_mapping.
 
         Args:
-            value: The name of a leaf, or a mapping from the import path of
+            value: The name of an output, or a mapping from the import path of
                 the class of a node to its fields: its settings and its
                 children.
             where: Where the node is in the pipeline, for the errors.
@@ -668,14 +668,14 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
             >>> Node.from_mapping(mapping)
             Branch()
             >>> Node.from_mapping(mapping).children
-            (Leaf(name='a'),)
+            (Output(name='a'),)
         """
         if isinstance(value, str):
-            return Leaf(value)
+            return Output(value)
 
         if not isinstance(value, Mapping) or len(value) != 1:
             raise InvalidConfig(
-                f'"{where}" must be the name of a leaf, or one class of node '
+                f'"{where}" must be the name of an output, or one class of node '
                 "with its fields"
             )
 
@@ -714,11 +714,14 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
 
 
 @dataclass(frozen=True)
-class Leaf(Node):
-    """Name the selection given to the node: a selection Node.select returns.
+class Output(Node):
+    """An output of the pipeline: names the selection given to it.
+
+    Node.select returns the selection by this name, and auto_loader gives it as
+    the part "<source>/<name>". An output has no child.
 
     Examples:
-        >>> Leaf("train").routes()
+        >>> Output("train").routes()
         {'train': ()}
     """
 
@@ -748,7 +751,7 @@ class Leaf(Node):
 class Branch(Node):
     """Give the whole selection to every child, without reading it.
 
-    A selection which is named and cut again is a branch of a leaf and of the
+    A selection which is named and cut again is a branch of an output and of the
     node which cuts it.
 
     The selection is given as it is: a branch computes nothing, and is not
@@ -756,10 +759,10 @@ class Branch(Node):
     or changing their order, does not change the selections of the others.
 
     Attributes:
-        nodes: The children, given as they are: Branch(Leaf("a"), Leaf("b")).
+        nodes: The children, given as they are: Branch(Output("a"), Output("b")).
 
     Examples:
-        >>> Branch(Leaf("a"), Leaf("b")).routes(("x",))
+        >>> Branch(Output("a"), Output("b")).routes(("x",))
         {'a': ('x',), 'b': ('x',)}
     """
 
@@ -814,7 +817,7 @@ class Keep(Node):
 
     Examples:
         >>> from torchms.data import Filter
-        >>> node = Keep(Leaf("small"), Filter(max_atoms=4))
+        >>> node = Keep(Output("small"), Filter(max_atoms=4))
         >>> node
         Keep(Filter(max_atoms=4))
         >>> structures = Structures.collate([Structures.diamond(), Structures.water()])
@@ -876,7 +879,7 @@ class Keep(Node):
 
         Examples:
             >>> from torchms.data import Filter
-            >>> sorted(Keep(Leaf("a"), Filter()).modules())
+            >>> sorted(Keep(Output("a"), Filter()).modules())
             ['torchms.data.filters', 'torchms.data.loader.node']
         """
         return super().modules() | {type(self.condition).__module__}

@@ -57,13 +57,13 @@ def test_resolve(name, expected):
     [
         (
             "mp-20/train",
-            'StandardSplit(Leaf("train"), Leaf("val"), Leaf("test"))',
+            'StandardSplit(Output("train"), Output("val"), Output("test"))',
         ),
-        ("alex-mp-20/val", 'StandardSplit(Leaf("train"), Leaf("val"))'),
-        ("lematerial/unique", 'Unique(Leaf("unique"))'),
-        ("oqmd/unique", 'Unique(Leaf("unique"))'),
-        ("core-mof/fsr", 'CoreMofVariant(Leaf("fsr"), "fsr")'),
-        ("core-mof-2024/ncr", 'CoreMofVariant(Leaf("ncr"), "ncr")'),
+        ("alex-mp-20/val", 'StandardSplit(Output("train"), Output("val"))'),
+        ("lematerial/unique", 'Unique(Output("unique"))'),
+        ("oqmd/unique", 'Unique(Output("unique"))'),
+        ("core-mof/fsr", 'CoreMofVariant(Output("fsr"), "fsr")'),
+        ("core-mof-2024/ncr", 'CoreMofVariant(Output("ncr"), "ncr")'),
     ],
 )
 def test_a_published_file_writes_its_pipeline(name, pipeline):

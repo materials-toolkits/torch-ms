@@ -18,10 +18,10 @@ atoms per structure, but for them.
 
 ```{.python notest}
 from torchms.data import LoaderSet, Source, auto_loader
-from torchms.data.loader import Leaf, StandardSplit
+from torchms.data.loader import Output, StandardSplit
 
 # the published split, selected from the name: every structure is in one file
-split = StandardSplit(Leaf("train"), Leaf("val"))
+split = StandardSplit(Output("train"), Output("val"))
 train, val = auto_loader(
     Source("alex-mp-20", split),
     [

@@ -28,8 +28,8 @@ class Case:
         value: The value of the property of the structures given to it.
 
     Examples:
-        >>> from torchms.data.loader import Leaf
-        >>> Case(Leaf("molecules"), 1).to_mapping()
+        >>> from torchms.data.loader import Output
+        >>> Case(Output("molecules"), 1).to_mapping()
         {'node': 'molecules', 'value': 1.0}
     """
 
@@ -67,7 +67,7 @@ class ByProperty(Node):
     """Give each structure to the child of the value of one of its properties.
 
     Each child is given with its value, as a Case:
-    ByProperty("source", Case(Leaf("crystals"), 0), Case(Leaf("molecules"), 1)).
+    ByProperty("source", Case(Output("crystals"), 0), Case(Output("molecules"), 1)).
 
     Every structure must have the value of a child: a structure of another
     value, or without one (NaN), raises an error instead of being dropped. A
@@ -78,9 +78,9 @@ class ByProperty(Node):
         cases: The children with their values, in their order.
 
     Examples:
-        >>> from torchms.data.loader import Leaf
+        >>> from torchms.data.loader import Output
         >>> node = ByProperty(
-        ...     "source", Case(Leaf("crystals"), 0), Case(Leaf("molecules"), 1)
+        ...     "source", Case(Output("crystals"), 0), Case(Output("molecules"), 1)
         ... )
         >>> node
         ByProperty(name='source', values=(0.0, 1.0))
@@ -196,7 +196,7 @@ class StandardSplit(Node):
     per part, in their order: two for alex-mp-20, which has no test set.
 
     ```python
-    pipeline = StandardSplit(Leaf("train"), Leaf("val"), Leaf("test"))
+    pipeline = StandardSplit(Output("train"), Output("val"), Output("test"))
     dataset = load_dataset("mp-20")
     train = dataset.subset(pipeline.select(dataset)["train"])
     ```
@@ -205,8 +205,8 @@ class StandardSplit(Node):
         nodes: The children, one per part in their order.
 
     Examples:
-        >>> from torchms.data.loader import Leaf
-        >>> StandardSplit(Leaf("train"), Leaf("test")).routes()["test"]
+        >>> from torchms.data.loader import Output
+        >>> StandardSplit(Output("train"), Output("test")).routes()["test"]
         ("StandardSplit(name='split', values=None)[1]",)
     """
 
@@ -248,7 +248,7 @@ class Unique(Node):
     child.
 
     ```python
-    pipeline = Unique(Leaf("unique"))
+    pipeline = Unique(Output("unique"))
     dataset = load_dataset("lematerial")
     unique = dataset.subset(pipeline.select(dataset)["unique"])
     ```
@@ -257,10 +257,10 @@ class Unique(Node):
         child: The node the unique structures are given to.
 
     Examples:
-        >>> from torchms.data.loader import Leaf
+        >>> from torchms.data.loader import Output
         >>> structures = Structures.collate([Structures.diamond()] * 3)
         >>> structures.properties["unique"] = torch.tensor([1.0, 0.0, 1.0])
-        >>> Unique(Leaf("unique")).assign(structures)
+        >>> Unique(Output("unique")).assign(structures)
         tensor([[ True, False,  True]])
     """
 
@@ -289,7 +289,7 @@ class CoreMofVariant(Node):
     several variants: keep one, or several in a Branch. One child.
 
     ```python
-    pipeline = CoreMofVariant(Leaf("fsr"), "fsr")
+    pipeline = CoreMofVariant(Output("fsr"), "fsr")
     dataset = load_dataset("core-mof")
     fsr = dataset.subset(pipeline.select(dataset)["fsr"])
     ```
@@ -300,10 +300,10 @@ class CoreMofVariant(Node):
         VARIANTS: The variants, in the order of the values of the property.
 
     Examples:
-        >>> from torchms.data.loader import Leaf
+        >>> from torchms.data.loader import Output
         >>> structures = Structures.collate([Structures.diamond()] * 3)
         >>> structures.properties["variant"] = torch.tensor([0.0, 1.0, 1.0])
-        >>> CoreMofVariant(Leaf("fsr"), "fsr").assign(structures)
+        >>> CoreMofVariant(Output("fsr"), "fsr").assign(structures)
         tensor([[False,  True,  True]])
     """
 

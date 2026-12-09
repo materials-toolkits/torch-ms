@@ -26,7 +26,7 @@ Dataset = HDF5Dataset | InMemoryDataset
 class Selection:
     """Some structures of a dataset, and the nodes which selected them.
 
-    A selection is given to a node of a pipeline, and the selection of a leaf
+    A selection is given to a node of a pipeline, and the selection of an output
     is returned by Node.select.
 
     Attributes:
@@ -80,9 +80,9 @@ class Selections:
 
         Examples:
             >>> from torchms.data.batching import Structures
-            >>> from torchms.data.loader import Leaf, Part, Split
+            >>> from torchms.data.loader import Output, Part, Split
             >>> dataset = InMemoryDataset(Structures.collate([Structures.water()] * 10))
-            >>> split = Split(Part(Leaf("train"), 0.8), Part(Leaf("test"), 0.2))
+            >>> split = Split(Part(Output("train"), 0.8), Part(Output("test"), 0.2))
             >>> selections = split.select(dataset, cache=False)
             >>> selections["test"]
             tensor([2, 6])

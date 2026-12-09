@@ -3,7 +3,7 @@
 A source is a dataset, a published name, a file or a dataset object, with the
 pipeline of selections it goes through. A set is a loader: the parts of sources
 it is made of, and its own batch size, transform and augmentations. A part is
-named "<source>/<leaf>", a source and a selection of its pipeline; a source
+named "<source>/<output>", a source and a selection of its pipeline; a source
 without pipeline is named alone. See auto_loader.
 """
 
@@ -41,7 +41,7 @@ class Part:
     """A part of a source given to a set: its dataset and its rows.
 
     Attributes:
-        key: Its name, "<source>/<leaf>" or "<source>".
+        key: Its name, "<source>/<output>" or "<source>".
         dataset: The part, a subset of the dataset of the source.
         rows: Its rows in the dataset of the source, to find a structure given
             to two sets.
@@ -61,7 +61,7 @@ class Source:
             or a dataset without transform.
         pipeline: The pipeline of selections, or the path of its YAML file
             (see Node.save). None for every structure of the dataset.
-        name: The name of the source in the parts, "<name>/<leaf>". By
+        name: The name of the source in the parts, "<name>/<output>". By
             default the name of a published dataset, or the stem of a file;
             a dataset object is named.
         revision: Revision of a published dataset on Hugging Face.
@@ -112,11 +112,11 @@ class Source:
 
         return Node.load(self.pipeline)
 
-    def parts(self, leaves: Sequence[str | None]) -> dict[str | None, Part]:
+    def parts(self, outputs: Sequence[str | None]) -> dict[str | None, Part]:
         """The parts of the source, its dataset resolved and selected once.
 
         Args:
-            leaves: The selections of its pipeline asked for, None for the
+            outputs: The selections of its pipeline asked for, None for the
                 whole dataset of a source without pipeline.
 
         Raises:
@@ -130,10 +130,10 @@ class Source:
         node = self.node()
 
         if node is None:
-            for leaf in leaves:
-                if leaf is not None:
+            for output in outputs:
+                if output is not None:
                     raise ValueError(
-                        f'"{name}{SEPARATOR}{leaf}": the source "{name}" has no '
+                        f'"{name}{SEPARATOR}{output}": the source "{name}" has no '
                         f'pipeline, it is named alone, "{name}"'
                     )
             rows = torch.arange(len(dataset), dtype=torch.int64)
@@ -141,19 +141,21 @@ class Source:
 
         selections = node.select(dataset)
         found = {}
-        for leaf in leaves:
-            if leaf is None:
+        for output in outputs:
+            if output is None:
                 raise ValueError(
                     f'"{name}" has a pipeline: name one of its selections, '
                     f"{[f'{name}{SEPARATOR}{other}' for other in selections.names()]}"
                 )
-            if leaf not in selections:
+            if output not in selections:
                 raise KeyError(
-                    f'"{name}{SEPARATOR}{leaf}": the pipeline of "{name}" has no '
-                    f'selection "{leaf}", must be one of {selections.names()}'
+                    f'"{name}{SEPARATOR}{output}": the pipeline of "{name}" has no '
+                    f'selection "{output}", must be one of {selections.names()}'
                 )
-            rows = selections[leaf]
-            found[leaf] = Part(f"{name}{SEPARATOR}{leaf}", dataset.subset(rows), rows)
+            rows = selections[output]
+            found[output] = Part(
+                f"{name}{SEPARATOR}{output}", dataset.subset(rows), rows
+            )
 
         return found
 
@@ -211,7 +213,7 @@ class Source:
 class LoaderSet:  # pylint: disable=too-many-instance-attributes
     """A loader of auto_loader: the parts it is made of, and how it gives them.
 
-    The parts are named "<source>/<leaf>", or "<source>" for a source without
+    The parts are named "<source>/<output>", or "<source>" for a source without
     pipeline. At most one of ratio and parts is given; without them, the set
     takes every source whole, which have no pipeline.
 
@@ -312,7 +314,7 @@ class LoaderSet:  # pylint: disable=too-many-instance-attributes
             if node is None:
                 found.append(name)
             else:
-                found.extend(f"{name}{SEPARATOR}{leaf}" for leaf in node.routes())
+                found.extend(f"{name}{SEPARATOR}{output}" for output in node.routes())
 
         return found
 
@@ -366,15 +368,15 @@ class LoaderSet:  # pylint: disable=too-many-instance-attributes
 
     @staticmethod
     def split_key(key: str) -> tuple[str, str | None]:
-        """The source and the leaf of the name of a part.
+        """The source and the output of the name of a part.
 
         Examples:
             >>> LoaderSet.split_key("crystals/train"), LoaderSet.split_key("molecules")
             (('crystals', 'train'), ('molecules', None))
         """
-        name, separator, leaf = key.partition(SEPARATOR)
+        name, separator, output = key.partition(SEPARATOR)
 
-        return name, (leaf if separator else None)
+        return name, (output if separator else None)
 
     @staticmethod
     def named(sets: Any) -> dict[str, LoaderSet]:
@@ -425,24 +427,24 @@ class LoaderSet:  # pylint: disable=too-many-instance-attributes
         asked: dict[str, list[str | None]] = {name: [] for name in sources}
         for given in keys.values():
             for key in given:
-                name, leaf = LoaderSet.split_key(key)
+                name, output = LoaderSet.split_key(key)
                 if name not in sources:
                     raise KeyError(
                         f'"{key}": unknown source "{name}", must be one of '
                         f"{list(sources)}"
                     )
-                if leaf not in asked[name]:
-                    asked[name].append(leaf)
+                if output not in asked[name]:
+                    asked[name].append(output)
 
         found = {
-            name: sources[name].parts(leaves)
-            for name, leaves in asked.items()
-            if len(leaves) > 0
+            name: sources[name].parts(outputs)
+            for name, outputs in asked.items()
+            if len(outputs) > 0
         }
 
         parts = {
             set_name: [
-                found[name][leaf] for name, leaf in map(LoaderSet.split_key, given)
+                found[name][output] for name, output in map(LoaderSet.split_key, given)
             ]
             for set_name, given in keys.items()
         }

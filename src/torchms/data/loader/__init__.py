@@ -13,12 +13,16 @@ from a published dataset by its name, a file or a dataset, and keeps them.
 
 ```python
 from torchms.data import Filter
-from torchms.data.loader import Keep, Leaf, LoaderSet, Part, Source, Split, Unique
+from torchms.data.loader import Keep, LoaderSet, Output, Part, Source, Split, Unique
 from torchms.data.loader import auto_loader
 
 pipeline = Keep(
     Unique(
-        Split(Part(Leaf("train"), 0.8), Part(Leaf("val"), 0.1), Part(Leaf("test"), 0.1))
+        Split(
+            Part(Output("train"), 0.8),
+            Part(Output("val"), 0.1),
+            Part(Output("test"), 0.1),
+        )
     ),
     Filter(max_atoms=64),
 )
@@ -52,7 +56,7 @@ The nodes are:
   properties;
 * StandardSplit, Unique, CoreMofVariant: the published files of a dataset
   (see "Published files" below);
-* Leaf: no child, names the selection given to it, which Node.select returns.
+* Output: no child, names the selection given to it, which Node.select returns.
 
 Conditions and nodes: what Keep keeps is a condition, a frozen dataclass
 called on the structures of a batch which gives the mask of the structures
@@ -73,7 +77,7 @@ The published split of mp-20, after the same filter for every part:
 
 ```python
 pipeline = Keep(
-    StandardSplit(Leaf("train"), Leaf("val"), Leaf("test")), Filter(max_atoms=12)
+    StandardSplit(Output("train"), Output("val"), Output("test")), Filter(max_atoms=12)
 )
 selections = pipeline.select("mp-20")
 ```
@@ -105,7 +109,7 @@ A pipeline is saved to a YAML file and loaded from it (Node.save, Node.load).
 Each node is written as the import path of its class, with its settings then
 its children as its constructor takes them (child, nodes, parts or cases), a
 condition as the import path of its class with the settings which differ from
-their defaults, and a leaf as its name:
+their defaults, and an output as its name:
 
 ```yaml
 torchms.data.loader.node.Keep:
@@ -139,7 +143,7 @@ graphs (on_device).
 
 The modules of the package:
 
-* node: Node, the base of the nodes, with Leaf, Branch and Keep;
+* node: Node, the base of the nodes, with Output, Branch and Keep;
 * split: Split;
 * property: ByProperty, and StandardSplit, Unique and CoreMofVariant;
 * selections: Selection and Selections, the selections and their file;
@@ -154,7 +158,7 @@ The modules of the package:
 from torchms.data.loader.auto import AutoLoader, auto_loader
 from torchms.data.loader.config import LoaderConfig
 from torchms.data.loader.hardware import Hardware, detect_hardware
-from torchms.data.loader.node import Branch, Keep, Leaf, Node
+from torchms.data.loader.node import Branch, Keep, Node, Output
 from torchms.data.loader.on_device import OnDevice
 from torchms.data.loader.property import (
     ByProperty,
@@ -175,11 +179,11 @@ __all__ = [
     "CoreMofVariant",
     "Hardware",
     "Keep",
-    "Leaf",
     "LoaderConfig",
     "LoaderSet",
     "Node",
     "OnDevice",
+    "Output",
     "Part",
     "Selection",
     "Selections",

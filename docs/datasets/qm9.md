@@ -69,9 +69,9 @@ as most papers do.
 
 ```{.python notest}
 from torchms.data import Filter, LoaderSet, Source, auto_loader
-from torchms.data.loader import Keep, Leaf
+from torchms.data.loader import Keep, Output
 
-pipeline = Keep(Leaf("characterized"), Filter(equal={"uncharacterized": 0}))
+pipeline = Keep(Output("characterized"), Filter(equal={"uncharacterized": 0}))
 loader = auto_loader(Source("qm9", pipeline), LoaderSet(128, parts=["qm9/characterized"]))
 ```
 

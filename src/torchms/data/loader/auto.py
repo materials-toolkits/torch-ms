@@ -3,7 +3,7 @@
 A source is a dataset, a published name, a file or a dataset object, with the
 pipeline of selections it goes through (torchms.data.loader). A set is a
 loader: the parts of sources it is made of, and its own batch size,
-transform and augmentations. A part is named "<source>/<leaf>", a source and
+transform and augmentations. A part is named "<source>/<output>", a source and
 a selection of its pipeline; a source without pipeline is named alone.
 
 ```python
@@ -12,7 +12,7 @@ loader = auto_loader("mp-20", LoaderSet(128, transform=AddRadiusGraph(5.0)))
 
 # several datasets, and a loader per set
 loaders = auto_loader(
-    [Source("mp-20", split), Source("zinc250k")],   # leaves train, val, test
+    [Source("mp-20", split), Source("zinc250k")],   # outputs train, val, test
     {
         "train": LoaderSet(
             batch_size=128,

@@ -37,7 +37,7 @@ from torch.utils import benchmark
 
 from torchms.data import Filter, HDF5Dataset, LoaderSet, Source, auto_loader
 from torchms.data.datasets import resolve_source
-from torchms.data.loader import AutoLoader, Keep, Leaf, Part, Split
+from torchms.data.loader import AutoLoader, Keep, Output, Part, Split
 from torchms.graph.transforms import AddRadiusGraph
 
 PARTS = ("train", "val", "test")
@@ -101,7 +101,7 @@ class Benchmark:
 
     def pipeline(self) -> Keep:
         """The pipeline of torchms: the condition, then the random split."""
-        parts = (Part(Leaf(part), share) for part, share in zip(PARTS, FRACTIONS))
+        parts = (Part(Output(part), share) for part, share in zip(PARTS, FRACTIONS))
         split = Split(*parts, seed=0)
 
         return Keep(split, self.condition)

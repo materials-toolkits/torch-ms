@@ -7,7 +7,7 @@ From a name to the batches of a training, in the order of this page:
 
 ```{.python notest}
 from torchms.data import Filter, LoaderSet, Source, auto_loader
-from torchms.data.loader import Keep, Leaf, Part, Split, Unique
+from torchms.data.loader import Keep, Output, Part, Split, Unique
 from torchms.graph.transforms import AddRadiusGraph
 
 # 1. a pipeline of selections: without the failed calculations, one structure per group of
@@ -15,9 +15,9 @@ from torchms.graph.transforms import AddRadiusGraph
 pipeline = Keep(
     Unique(
         Split(
-            Part(Leaf("train"), 0.8),
-            Part(Leaf("val"), 0.1),
-            Part(Leaf("test"), 0.1),
+            Part(Output("train"), 0.8),
+            Part(Output("val"), 0.1),
+            Part(Output("test"), 0.1),
             seed=0,
         )
     ),
@@ -28,7 +28,7 @@ pipeline = Keep(
 #    file of the cache
 source = Source("lematerial", pipeline)
 
-# 3. a loader per set: its parts, "<source>/<leaf>", its batch size, its graphs
+# 3. a loader per set: its parts, "<source>/<output>", its batch size, its graphs
 train, val = auto_loader(
     source,
     [
@@ -145,7 +145,7 @@ A `LoaderSet` holds what a loader is:
 | Field | |
 |---|---|
 | `batch_size` | structures per batch |
-| `parts` | the parts it takes, `"<source>/<leaf>"`, one after the other: see [Several datasets and sets](#several-datasets-and-sets). Without it, every source, which then have no pipeline |
+| `parts` | the parts it takes, `"<source>/<output>"`, one after the other: see [Several datasets and sets](#several-datasets-and-sets). Without it, every source, which then have no pipeline |
 | `ratio` | the parts in fixed shares in every batch, see [below](#a-fixed-share-of-each-part-in-every-batch) |
 | `transform` | [graph transforms](graphs.md#graphs-as-transforms), chained with `Compose` |
 | `augment` | [augmentations](augmentation.md), applied before the graphs |
@@ -191,18 +191,18 @@ How it chooses, how to change one of its choices, and the pieces to build a load
 
 A pipeline of selections (`torchms.data.loader`) says which structures of a dataset are
 used, and how they are split. It is made of nodes, each one given a selection of structures
-and giving a part of it to each of its children; a `Leaf` names the selection given to it.
+and giving a part of it to each of its children; an `Output` names the selection given to it.
 `select` takes the name of a dataset, a file or a dataset, and gives the selections by name:
 
 ```{.python notest}
 from torchms.data import Filter
-from torchms.data.loader import Keep, Leaf, Part, Split
+from torchms.data.loader import Keep, Output, Part, Split
 
 pipeline = Keep(
     Split(
-        Part(Leaf("train"), 0.8),
-        Part(Leaf("val"), 0.1),
-        Part(Leaf("test"), 0.1),
+        Part(Output("train"), 0.8),
+        Part(Output("val"), 0.1),
+        Part(Output("test"), 0.1),
         seed=0,
     ),
     Filter(equal={"uncharacterized": 0}),
@@ -229,7 +229,7 @@ train = dataset.subset(pipeline.select(dataset)["train"])
 | `Unique(child)`, `CoreMofVariant(child, variant)` | one child: the structures without their duplicates, of a variant of CoRE MOF, see [Published files](#published-files) |
 | `ByProperty(name, Case(child, value), ...)` | each structure to the child of the value of one of its properties |
 | `Branch(child, ...)` | the whole selection to every child: to name a selection and cut it again |
-| `Leaf(name)` | no child: names the selection |
+| `Output(name)` | no child: names the selection |
 
 A node takes its children first, then its settings. A child which has a setting of its own,
 its share of a `Split` or its value of a `ByProperty`, is given with it, in a `Part` or a
@@ -246,9 +246,9 @@ own.
 
 ```{.python notest}
 from torchms.data import Filter
-from torchms.data.loader import Keep, Leaf
+from torchms.data.loader import Keep, Output
 
-small = Keep(Leaf("small"), Filter(max_atoms=500, equal={"disorder": 0}))
+small = Keep(Output("small"), Filter(max_atoms=500, equal={"disorder": 0}))
 small.select("core-mof")["small"]
 ```
 
@@ -292,7 +292,7 @@ class SmallCell:
         return structures.lattice.det().abs() < self.volume
 
 
-pipeline = Keep(Leaf("small"), SmallCell())
+pipeline = Keep(Output("small"), SmallCell())
 ```
 
 A dataclass and not a function: its class and its settings are what the pipeline is, they
@@ -305,7 +305,10 @@ tracked like the one of the nodes: when it changes, the selections are computed 
 
 ```{.python notest}
 split = Split(
-    Part(Leaf("train"), 0.8), Part(Leaf("val"), 0.1), Part(Leaf("test"), 0.1), seed=0
+    Part(Output("train"), 0.8),
+    Part(Output("val"), 0.1),
+    Part(Output("test"), 0.1),
+    seed=0,
 )
 ```
 
@@ -351,7 +354,7 @@ own file.
 `pipeline.save("pipeline.yaml")` writes a pipeline, `Node.load("pipeline.yaml")` reads it back.
 A node is the import path of its class with its settings then its children, as its
 constructor takes them (`child`, `nodes`, `parts` or `cases`), a condition the import path of
-its class with the settings which differ from their defaults, a leaf its name:
+its class with the settings which differ from their defaults, an output its name:
 
 ```yaml
 torchms.data.loader.node.Keep:
@@ -430,9 +433,9 @@ The training, validation and test sets of perov-5, carbon-24, mp-20, mpts-52 and
 the ones their results are reported on. A child per part, in their order:
 
 ```{.python notest}
-from torchms.data.loader import Leaf, StandardSplit
+from torchms.data.loader import Output, StandardSplit
 
-split = StandardSplit(Leaf("train"), Leaf("val"), Leaf("test"))
+split = StandardSplit(Output("train"), Output("val"), Output("test"))
 selections = split.select("mp-20")
 
 len(selections["train"])     # 27,136 structures, the published train.hdf5
@@ -454,13 +457,13 @@ OQMD and LeMat-Bulk hold structures which are the same material computed several
 made):
 
 ```{.python notest}
-from torchms.data.loader import Leaf, Part, Split, Unique
+from torchms.data.loader import Output, Part, Split, Unique
 
-unique = Unique(Leaf("unique"))
+unique = Unique(Output("unique"))
 len(unique.select("lematerial")["unique"])       # 4,927,038 of 5,335,299
 
 # without duplicates, then split at random: a duplicate is never on both sides
-pipeline = Unique(Split(Part(Leaf("train"), 0.9), Part(Leaf("val"), 0.1), seed=0))
+pipeline = Unique(Split(Part(Output("train"), 0.9), Part(Output("val"), 0.1), seed=0))
 ```
 
 ### A variant of CoRE MOF: `CoreMofVariant(child, variant)`
@@ -472,13 +475,15 @@ you want before anything else.
 
 ```{.python notest}
 from torchms.data import Filter
-from torchms.data.loader import Branch, CoreMofVariant, Keep, Leaf
+from torchms.data.loader import Branch, CoreMofVariant, Keep, Output
 
-asr = CoreMofVariant(Keep(Leaf("asr"), Filter(max_atoms=500)), "asr")
+asr = CoreMofVariant(Keep(Output("asr"), Filter(max_atoms=500)), "asr")
 selections = asr.select("core-mof")
 
 # several variants, each its own selection
-both = Branch(CoreMofVariant(Leaf("asr"), "asr"), CoreMofVariant(Leaf("fsr"), "fsr"))
+both = Branch(
+    CoreMofVariant(Output("asr"), "asr"), CoreMofVariant(Output("fsr"), "fsr")
+)
 ```
 
 ## Several datasets and sets
@@ -490,15 +495,15 @@ of MP-20 with QM9 split at random, and the molecules of ZINC250k in training onl
 ```{.python notest}
 from torchms.data import Filter, LoaderSet, Source, auto_loader
 from torchms.data.augmentation import LatticeRotation
-from torchms.data.loader import Keep, Leaf, Part, Split, StandardSplit
+from torchms.data.loader import Keep, Output, Part, Split, StandardSplit
 from torchms.graph.transforms import AddRadiusGraph
 
-split = StandardSplit(Leaf("train"), Leaf("val"), Leaf("test"))
+split = StandardSplit(Output("train"), Output("val"), Output("test"))
 clean = Keep(
     Split(
-        Part(Leaf("train"), 0.8),
-        Part(Leaf("val"), 0.1),
-        Part(Leaf("test"), 0.1),
+        Part(Output("train"), 0.8),
+        Part(Output("val"), 0.1),
+        Part(Output("test"), 0.1),
         seed=0,
     ),
     Filter(equal={"uncharacterized": 0}),
@@ -542,7 +547,7 @@ for structures in loaders["train"]:
 
 Two sources of the same name are an error: name one of them.
 
-**Parts.** A part is named `"<source>/<leaf>"`: a source and a selection of its pipeline,
+**Parts.** A part is named `"<source>/<output>"`: a source and a selection of its pipeline,
 `"mp-20/train"`. A source without a pipeline is named alone, `"zinc250k"`. Sets choose their
 parts freely: a set can take `"mp-20/train"` with `"lematerial/unique"`.
 
@@ -555,7 +560,7 @@ structures.
 - The hardware is detected once, and where the datasets live (GPU, RAM or file) is decided
   for the structures of every set together. Several parts in a set are held in memory
   together: `auto_loader` raises an error if they do not fit.
-- **A structure of a source in two sets is an error**: two leaves of a `Branch` which overlap,
+- **A structure of a source in two sets is an error**: two outputs of a `Branch` which overlap,
   or a source without a pipeline in two sets. A set which reuses structures on purpose, the
   training set evaluated again, is made by another call.
 - `loader.dataset.sources` names the parts of the set, `("mp-20/train", "qm9/train", ...)`,
@@ -565,7 +570,7 @@ structures.
 - A batch has the properties of all the datasets, `NaN` for the structures of a dataset
   without them. The graph of a molecule has no periodic image: its `edge_shift` is zero. See
   [Periodicity](../design/periodicity.md).
-- Unknown sources or leaves, a source with a pipeline named alone, a leaf asked of a source
+- Unknown sources or outputs, a source with a pipeline named alone, an output asked of a source
   without one, raise an error listing what there is.
 
 ### A fixed share of each part in every batch
@@ -669,7 +674,7 @@ stays where the dataset is, a dataset read from its file stays one (nothing is c
 dataset in memory stays in memory, on its CPU or its GPU.
 
 ```{.python notest}
-organic = Keep(Leaf("organic"), Filter(elements=(1, 6, 7, 8)))
+organic = Keep(Output("organic"), Filter(elements=(1, 6, 7, 8)))
 organic_part = dataset.subset(organic.select(dataset)["organic"])
 first = dataset.subset(range(1000))
 ```
