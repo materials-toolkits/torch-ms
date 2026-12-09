@@ -22,7 +22,15 @@ loaders:
     shuffle: true
     datasets:
       - {dataset: data, output: train}
+    # dataclasses with their settings, applied in order
+    augment:
+      - torchms.data.augmentation.LatticeRotation: {}
+      - torchms.data.augmentation.AtomPermutation: {}
+    transform:
+      torchms.graph.transforms.AddRadiusGraph: {radius: 5.0}
   val:
     batch_size: 512
     datasets:
       - {dataset: data, output: val}
+    transform:
+      torchms.graph.transforms.AddRadiusGraph: {radius: 5.0}

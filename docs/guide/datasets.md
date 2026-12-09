@@ -582,15 +582,22 @@ loaders:
     datasets:                   # a dataset above, one of its outputs, its share
       - {dataset: mp20, output: train, share: 0.75}
       - {dataset: qm9, share: 0.25}
+    augment:                    # dataclasses with their settings, in order
+      - torchms.data.augmentation.LatticeRotation: {}
+      - torchms.data.augmentation.AtomPermutation: {}
+    transform:                  # one dataclass, or a list of them
+      torchms.graph.transforms.AddRadiusGraph: {radius: 5.0}
   val:
     batch_size: 512
     datasets:
       - {dataset: mp20, output: val}
+    transform:
+      torchms.graph.transforms.AddRadiusGraph: {radius: 5.0}
 ```
 
 ```{.python notest}
 config = DataConfig.load("train.yaml")
-loaders = config.make_loaders(transform=AddRadiusGraph(5.0))
+loaders = config.make_loaders()
 train, val = loaders["train"], loaders["val"]
 ```
 
@@ -600,6 +607,7 @@ train, val = loaders["train"], loaders["val"]
 | `datasets.<name>.select` | the pipeline, [as YAML writes it](#pipelines-in-yaml). Without it, the output `all` |
 | `datasets.<name>.revision` | the revision of a published dataset |
 | `loaders.<name>.datasets` | the outputs given to `auto_loader`: `dataset`, `output` and `share` |
+| `loaders.<name>.transform`, `augment` | the transform and the augmentations of the loader, see below |
 | `loaders.<name>.batch_size`, `shuffle`, `drop_last`, `epoch` | the arguments of `auto_loader` |
 
 - **A pipeline is written once, under its dataset.** Every loader that takes an output of it
@@ -609,9 +617,13 @@ train, val = loaders["train"], loaders["val"]
   batch, or give none, to take them one after the other.
 - **Order:** the loaders are made in the order of the file, the training loader first. It
   is placed first, while the most memory is free.
-- **Objects stay in Python.** The transform, the augmentations, the generator, the device
-  and `probe` are given to `make_loaders`, not written in the file. A transform is an
-  object, the graphs of a model for instance, and the device belongs to the machine.
+- **Transforms and augmentations are written as the conditions of `Keep`:** the import path
+  of a dataclass with its settings, read strictly. A list of them is a `Compose`, applied in
+  order. Each loader has its own: augmentations on `train` only, the graphs on every loader.
+  A YAML anchor writes the same one once: `transform: &graphs {...}`, then
+  `transform: *graphs`.
+- **What belongs to the machine stays in Python:** the generator, the device and `probe` are
+  given to `make_loaders`.
 - **Errors at load time.** `DataConfig.load` checks the file before anything is downloaded,
   and raises `InvalidConfig` with the path of what is wrong: an unknown field, an unknown
   dataset, an output its pipeline doesn't have
@@ -623,15 +635,21 @@ A configuration built in Python is written by `config.save("train.yaml")`:
 
 ```python
 from torchms.data.loader import DatasetConfig, LoaderSettings, Output, StandardSplit, Take
+from torchms.models.m3gnet import M3GNet
 
 split = StandardSplit(Output("train"), Output("val"), Output("test"))
-config = DataConfig(
-    {"mine": DatasetConfig("my_structures.hdf5", split)},
-    {"train": LoaderSettings(128, (Take("mine", "train"),), shuffle=True)},
+train = LoaderSettings(
+    128, (Take("mine", "train"),), transform=M3GNet.transform(), shuffle=True
 )
+config = DataConfig({"mine": DatasetConfig("my_structures.hdf5", split)}, {"train": train})
 config.save("train.yaml")
 assert DataConfig.load("train.yaml") == config
 ```
+
+The transform of a model, `M3GNet.transform()`, is written as the list of its dataclasses.
+A transform which is not a dataclass, a function for instance, cannot be written:
+`save` raises a `ValueError`. Define it as a dataclass in a module, and name it by its
+import path.
 
 [`examples/pipeline/from_file.py`](https://github.com/materials-toolkits/torch-ms/blob/main/examples/pipeline/from_file.py)
 reads [`train.yaml`](https://github.com/materials-toolkits/torch-ms/blob/main/examples/pipeline/train.yaml).

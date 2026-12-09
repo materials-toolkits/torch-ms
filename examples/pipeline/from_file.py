@@ -19,7 +19,6 @@ import tempfile
 from pathlib import Path
 
 from torchms.data import DataConfig, HDF5Dataset, Structures
-from torchms.graph.transforms import AddRadiusGraph
 
 CONFIG = Path(__file__).with_name("train.yaml")
 
@@ -45,8 +44,8 @@ with tempfile.TemporaryDirectory() as directory:
     data = dataclasses.replace(config.datasets["data"], source=file)
     config = dataclasses.replace(config, datasets={"data": data})
 
-    # the transform is an object, given here: the graphs of every loader
-    loaders = config.make_loaders(transform=AddRadiusGraph(5.0), device=args.device)
+    # the graphs and the augmentations of each loader are in the file
+    loaders = config.make_loaders(device=args.device)
     train, val = loaders["train"], loaders["val"]
 
     print(f"train: {len(train.dataset)} structures, {len(train)} batches")

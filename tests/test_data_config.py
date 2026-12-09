@@ -8,6 +8,9 @@ import torch
 
 from torchms.config import InvalidConfig
 from torchms.data import Filter, HDF5Dataset, Structures, auto_loader, load_dataset
+from torchms.data.augmentation import Compose, LatticeRotation, Supercell
+from torchms.graph.transforms import AddRadiusGraph, AddTriplets
+from torchms.models.m3gnet import M3GNet
 from torchms.data.loader import (
     DataConfig,
     DatasetConfig,
@@ -109,14 +112,40 @@ class TestRead:
 
     def test_built_in_python(self, tmp_path, files):
         pipeline = Keep(split(), Filter(max_atoms=8))
+        train = LoaderSettings(
+            4,
+            (Take("crystals", "train", 4),),
+            transform=Compose([AddRadiusGraph(5.0, self_images=True), AddTriplets()]),
+            augment=LatticeRotation(proper=True),
+            shuffle=True,
+        )
         config = DataConfig(
-            {"crystals": DatasetConfig(files[0], pipeline)},
-            {"train": LoaderSettings(4, (Take("crystals", "train", 4),), shuffle=True)},
+            {"crystals": DatasetConfig(files[0], pipeline)}, {"train": train}
         )
         config.save(tmp_path / "config.yaml")
 
         assert DataConfig.load(tmp_path / "config.yaml") == config
         assert Node.from_mapping(config.to_mapping()["datasets"]["crystals"]["select"])
+
+    def test_a_model_transform_is_written_as_its_dataclasses(self, tmp_path, files):
+        settings = LoaderSettings(
+            4, (Take("crystals", "train"),), transform=M3GNet.transform()
+        )
+        config = DataConfig(
+            {"crystals": DatasetConfig(files[0], split())}, {"t": settings}
+        )
+        config.save(tmp_path / "config.yaml")
+
+        assert DataConfig.load(tmp_path / "config.yaml") == config
+
+    def test_a_function_cannot_be_written(self, files):
+        settings = LoaderSettings(4, (Take("crystals", "train"),), transform=print)
+        config = DataConfig(
+            {"crystals": DatasetConfig(files[0], split())}, {"t": settings}
+        )
+
+        with pytest.raises(ValueError, match="not a dataclass"):
+            config.to_mapping()
 
     def test_an_integer_share_stays_one(self, tmp_path, files):
         loaders = """\
@@ -162,15 +191,41 @@ class TestLoaders:
         expected = load_dataset(files[0], select=split()).indices("train").tolist()
         assert every(loader) == expected + list(range(100, 100 + N))
 
-    def test_the_transform_is_given_to_every_loader(self, tmp_path, files):
-        def mark(structures):
-            properties = {"number": -structures.properties["number"]}
-            return dataclasses.replace(structures, properties=properties)
+    def test_the_transform_and_the_augmentations_of_each_loader(self, tmp_path, files):
+        loaders = """\
+            loaders:
+              train:
+                batch_size: 8
+                datasets:
+                  - {dataset: crystals, output: train}
+                augment:
+                  - torchms.data.augmentation.Supercell: {max_repeat: 2}
+                  - torchms.data.augmentation.LatticeRotation: {}
+                transform:
+                  torchms.graph.transforms.AddRadiusGraph: {radius: 3.0}
+              val:
+                batch_size: 8
+                datasets:
+                  - {dataset: crystals, output: val}
+            """
+        config = DataConfig.load(write(tmp_path, files, loaders))
+        made = config.make_loaders(probe=False)
 
-        config = DataConfig.load(write(tmp_path, files, TRAIN_VAL))
-        loaders = config.make_loaders(transform=mark)
-
-        assert all(n <= 0 for loader in loaders.values() for n in every(loader))
+        assert config.loaders["train"].augment == Compose(
+            [Supercell(max_repeat=2), LatticeRotation()]
+        )
+        assert config.loaders["train"].transform == AddRadiusGraph(3.0)
+        assert all(batch.graph is not None for batch in made["train"])
+        assert all(batch.graph is None for batch in made["val"])
+        assert every(made["train"]) == every(
+            auto_loader(
+                load_dataset(files[0], select=split())["train"],
+                batch_size=8,
+                augment=Compose([Supercell(max_repeat=2), LatticeRotation()]),
+                transform=AddRadiusGraph(3.0),
+                probe=False,
+            )
+        )
 
     def test_each_dataset_is_selected_once(self, tmp_path, files, monkeypatch):
         calls = []
@@ -234,6 +289,26 @@ class TestErrors:
                 r'"loaders.train.datasets" must have at least one dataset',
             ),
             ("loaders: {}\n", "at least one loader"),
+            (
+                "loaders:\n  train: {batch_size: 8, datasets: [{dataset: molecules}], "
+                "transform: {torchms.graph.transforms.AddRadiusGraph: {radius: big}}}\n",
+                r'"loaders.train.transform.radius" must be float',
+            ),
+            (
+                "loaders:\n  train: {batch_size: 8, datasets: [{dataset: molecules}], "
+                "augment: [{torchms.data.augmentation.LatticeRotation: {angle: 1}}]}\n",
+                r"unknown fields \['angle'\] in \"loaders.train.augment\[0\]\"",
+            ),
+            (
+                "loaders:\n  train: {batch_size: 8, datasets: [{dataset: molecules}], "
+                "transform: {torchms.data.augmentation.Compose: {transforms: []}}}\n",
+                "write the transforms of a Compose as a list",
+            ),
+            (
+                "loaders:\n  train: {batch_size: 8, datasets: [{dataset: molecules}], "
+                "transform: {torchms.data.load_dataset: {}}}\n",
+                r'"loaders.train.transform": torchms.data.load_dataset is not a class',
+            ),
         ],
     )
     def test_the_path_of_what_is_wrong(self, tmp_path, files, loaders, message):

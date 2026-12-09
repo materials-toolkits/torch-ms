@@ -16,19 +16,26 @@ loaders:
     shuffle: true
     datasets:                           # a dataset above, one of its outputs, its share
       - {dataset: mp20, output: train}
+    augment:                            # dataclasses with their settings, in order
+      - torchms.data.augmentation.LatticeRotation: {}
+    transform:
+      torchms.graph.transforms.AddRadiusGraph: {radius: 5.0}
   val:
     batch_size: 512
     datasets:
       - {dataset: mp20, output: val}
+    transform:
+      torchms.graph.transforms.AddRadiusGraph: {radius: 5.0}
 ```
 
 ```python
 config = DataConfig.load("train.yaml")
-loaders = config.make_loaders(transform=AddRadiusGraph(5.0))   # by name: train, val
+loaders = config.make_loaders()   # by name: train, val
 ```
 
-The transforms and the augmentations are objects: they are given to
-make_loaders, not written in the file.
+The transforms and the augmentations are written as the conditions of Keep:
+the import path of a dataclass with its settings, a list for several. The
+device and the probe are the machine's: given to make_loaders.
 """
 
 from __future__ import annotations
@@ -43,6 +50,7 @@ import torch
 import yaml
 
 from torchms.config import InvalidConfig, _build
+from torchms.data.augmentation import Compose
 from torchms.data.datasets import load_dataset
 from torchms.data.loader.auto import AutoLoader, auto_loader
 from torchms.data.loader.config import Transform
@@ -133,15 +141,76 @@ class LoaderSettings:
         batch_size: Number of structures of the batches given.
         datasets: The outputs it takes, one after the other, or in fixed
             shares of every batch when each one has a share.
+        transform: Transform run on every batch, the graphs of a model: a
+            dataclass, or a list of them applied in order (a Compose).
+        augment: Augmentations, run before the transform, written as it.
         shuffle, drop_last, epoch: See auto_loader. The device and the probe
             are the machine's, not the data's: given to make_loaders.
     """
 
     batch_size: int
     datasets: tuple[Take, ...]
+    transform: Transform | None = None
+    augment: Transform | None = None
     shuffle: bool = False
     drop_last: bool = False
     epoch: str = "shortest"
+
+    @staticmethod
+    def transform_of(value: Any, where: str) -> Transform:
+        """A transform as the file has it: one dataclass with its settings, as
+        a condition of Keep, or a list of them, a Compose.
+
+        Raises:
+            InvalidConfig: If it is neither, if a class is not a dataclass, or
+                if its settings are not its fields.
+        """
+        if isinstance(value, list):
+            return Compose(
+                [
+                    LoaderSettings.transform_of(item, f"{where}[{index}]")
+                    for index, item in enumerate(value)
+                ]
+            )
+
+        if not isinstance(value, Mapping) or len(value) != 1:
+            raise InvalidConfig(
+                f'"{where}" must be one class of transform with its settings, '
+                "or a list of them"
+            )
+
+        ((path, given),) = value.items()
+        kind = Node.imported(path, where)
+        if kind is Compose:
+            raise InvalidConfig(
+                f'"{where}": write the transforms of a Compose as a list'
+            )
+        if not dataclasses.is_dataclass(kind):
+            raise InvalidConfig(f'"{where}": {path} is not a dataclass')
+
+        try:
+            return _build(kind, dict(given or {}), where)
+        except (TypeError, ValueError) as error:
+            raise InvalidConfig(f'"{where}": {error}') from error
+
+    @staticmethod
+    def written(transform: Transform) -> Any:
+        """A transform as the file has it, see transform_of.
+
+        Raises:
+            ValueError: If it is not a dataclass or a Compose of them: written
+                in Python, it cannot be written in the file.
+        """
+        if isinstance(transform, Compose):
+            return [LoaderSettings.written(item) for item in transform.transforms]
+
+        if not dataclasses.is_dataclass(transform) or isinstance(transform, type):
+            raise ValueError(
+                f"{transform!r} is not a dataclass: it cannot be written in a file, "
+                "define it as a dataclass in a module"
+            )
+
+        return Node.plain(transform)
 
     def shares(self) -> tuple[float | int, ...] | None:
         """The share of each dataset, None for datasets one after the other."""
@@ -158,6 +227,9 @@ class LoaderSettings:
             value = getattr(self, field.name)
             if field.name == "datasets":
                 mapping["datasets"] = [take.to_mapping() for take in value]
+            elif field.name in ("transform", "augment"):
+                if value is not None:
+                    mapping[field.name] = LoaderSettings.written(value)
             elif value != field.default:
                 mapping[field.name] = value
 
@@ -313,7 +385,11 @@ class DataConfig:
                     LoaderSettings,
                     given,
                     f"loaders.{name}",
-                    {"datasets": DataConfig.takes_of},
+                    {
+                        "datasets": DataConfig.takes_of,
+                        "transform": LoaderSettings.transform_of,
+                        "augment": LoaderSettings.transform_of,
+                    },
                 )
                 for name, given in loaders.items()
             },
@@ -388,8 +464,6 @@ class DataConfig:
     def make_loaders(
         self,
         *,
-        transform: Transform | None = None,
-        augment: Transform | None = None,
         generator: torch.Generator | None = None,
         device: torch.device | str | None = None,
         probe: bool = True,
@@ -402,8 +476,6 @@ class DataConfig:
         free: the first loader, training, is placed first.
 
         Args:
-            transform: Transform building the graphs, given to every loader.
-            augment: Augmentations, given to every loader.
             generator: Random number generator of the order of the structures.
             device: Device of the batches, the GPU by default if there is one.
             probe: See auto_loader.
@@ -433,8 +505,8 @@ class DataConfig:
                 *(output(take) for take in settings.datasets),
                 batch_size=settings.batch_size,
                 shares=settings.shares(),
-                transform=transform,
-                augment=augment,
+                transform=settings.transform,
+                augment=settings.augment,
                 shuffle=settings.shuffle,
                 drop_last=settings.drop_last,
                 epoch=settings.epoch,  # type: ignore[arg-type]  # checked
