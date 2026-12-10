@@ -463,7 +463,7 @@ nodes which selected them. The same file of selections serves both, see
 ```{.python notest}
 selections = pipeline.selections(load_dataset("mp-20"))
 selections["train"]                       # the indices of the output train
-selections.selections["train"].steps      # the nodes, from the first one to train
+selections.selections["train"].routes     # the nodes, from the first one to each output train
 ```
 
 `outputs.indices("train")` and `outputs.selections` give the same from the outputs.

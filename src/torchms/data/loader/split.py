@@ -46,7 +46,7 @@ class Split(Node):
         >>> split
         Split(ratios=(0.8, 0.2), seed=0)
         >>> split.routes()["test"]
-        ('Split(fractions=(0.8, 0.2), seed=0)[1]',)
+        (('Split(fractions=(0.8, 0.2), seed=0)[1]',),)
         >>> split.to_mapping()["torchms.data.loader.split.Split"]
         {'ratios': [0.8, 0.2], 'seed': 0, 'nodes': ['train', 'test']}
     """
@@ -147,8 +147,10 @@ class Split(Node):
             zip(self.children, self.positions(len(selection)))
         ):
             part = Selection(
-                selection.indices[local], self.child_steps(selection.steps, index)
+                selection.indices[local], (self.child_steps(selection.steps, index),)
             )
-            results.update(child.evaluate(dataset, config, device, part))
+            results = Selection.merged(
+                results, child.evaluate(dataset, config, device, part)
+            )
 
         return results

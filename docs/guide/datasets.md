@@ -43,9 +43,12 @@ A name is all a dataset needs: `load_dataset` opens it, a pipeline selects from 
 |---|---|---|
 | Choose a dataset | its name, `"mp-20"` | [Names](#names) |
 | Some structures, a training, a validation and a test set | a pipeline: `Keep`, `Split`, given to `load_dataset("mp-20", select=pipeline)` | [Selecting structures: pipelines](#selecting-structures-pipelines) |
+| One set made of several selections | outputs of the same name, `Output("train")` twice | [Joining outputs by name](#joining-outputs-by-name) |
+| One pipeline on several datasets | `load_dataset(["lematerial", "mp-20"], select=pipeline)`, `BySource` | [Several datasets in one pipeline](#several-datasets-in-one-pipeline) |
 | The files a dataset was published in | `StandardSplit`, `Unique(child)`, `CoreMofVariant(child, variant)` | [Published files](#published-files) |
 | The batches of a dataset | `auto_loader("mp-20", batch_size=128)` | [Training: `auto_loader`](#training-auto_loader) |
 | Several datasets in one loader | `auto_loader(a, b, ...)`, in fixed shares with `shares=(0.5, 0.5)` | [Several datasets](#several-datasets) |
+| Two datasets together in one share of every batch | an output of a pipeline on both | [Several datasets in one share](#several-datasets-in-one-share) |
 | To look at a dataset, or to configure it yourself | `load_dataset` | [Looking at a dataset](#looking-at-a-dataset) |
 | Your own CIF or VASP files | an HDF5 file of them | [Your own structures](preprocessing.md) |
 
@@ -127,12 +130,13 @@ selected again.
 | `StandardSplit(train, val, test)` | the published split of a benchmark, see [Published files](#published-files) |
 | `Unique(child)`, `CoreMofVariant(child, variant)` | one child: the structures without their duplicates, of a variant of CoRE MOF, see [Published files](#published-files) |
 | `ByProperty(name, Case(child, value), ...)` | each structure to the child of the value of one of its properties |
+| `BySource(Case(child, name), ...)` | each structure to the child of the dataset it comes from, in a pipeline on several datasets, see [Several datasets in one pipeline](#several-datasets-in-one-pipeline) |
 | `Branch(child, ...)` | the whole selection to every child: to name a selection and cut it again |
-| `Output(name)` | no child: names the selection, the dataset of `outputs[name]` |
+| `Output(name)` | no child: names the selection, the dataset of `outputs[name]`. Outputs of the same name are one selection, see [Joining outputs by name](#joining-outputs-by-name) |
 
 A node takes its children first, then its settings. The ratios of a `Split` are one per
 child, in their order, and sum to 1. A child of a `ByProperty` is given with its value, in a
-`Case`.
+`Case`, and a child of a `BySource` with the name of its dataset.
 
 The selections are computed once and kept in a file, see
 [Keeping the selections](#keeping-the-selections).
@@ -216,6 +220,81 @@ split = Split(
   given by `StandardSplit`: see [Published files](#published-files).
 - Each part is a dataset, `outputs["train"]`, given to `auto_loader` as it is.
 
+### Joining outputs by name
+
+Several `Output` nodes with the same name are one output: the structures which reach any of
+them. Here the small structures are split at random, and every larger one goes to the
+training set too:
+
+```python
+from torchms.data import Filter, load_dataset
+from torchms.data.loader import Branch, Keep, Output, Split
+
+pipeline = Branch(
+    Keep(
+        Split(Output("train"), Output("val"), ratios=(0.5, 0.5), seed=0),
+        Filter(max_atoms=3),
+    ),
+    Keep(Output("train"), Filter(min_atoms=4)),     # the same name: joined to train
+)
+outputs = load_dataset("my_structures.hdf5", select=pipeline)
+
+list(outputs)                     # ['train', 'val']
+outputs.indices("train")          # the larger structures and the train of the small ones
+```
+
+- A structure which reaches several outputs of a name is in it once.
+- The structures stay in the order of the dataset: the output is one set, not a list of
+  parts. `structures.source` still says the dataset of each one, see
+  [Several datasets in one pipeline](#several-datasets-in-one-pipeline).
+- **A joined output can overlap the others.** The parts of a `Split` have no structure in
+  common, but if an output is also given what goes to `val`, by a `Branch` or another
+  `Keep`, `train` and `val` share these structures. Join what was cut apart, not what was
+  given twice.
+- The selection keeps a route per output, `outputs.selections.selections["train"].routes`;
+  a pipeline without joined names has the same file as before.
+
+### Several datasets in one pipeline
+
+`load_dataset` takes a list of datasets: one dataset of their structures one after the
+other, read in place from their files, nothing is copied. One pipeline selects from all of
+them, and `BySource` gives each structure to the child of its dataset:
+
+```python
+from torchms.data import load_dataset
+from torchms.data.loader import BySource, Case, Output, Split
+
+both = load_dataset(["my_structures.hdf5", "my_molecules.hdf5"])
+len(both), both.sources       # 7, ('my_structures.hdf5', 'my_molecules.hdf5')
+
+pipeline = BySource(
+    # the crystals split, every molecule in the training set
+    Case(
+        Split(Output("train"), Output("val"), ratios=(0.5, 0.5), seed=0),
+        "my_structures.hdf5",
+    ),
+    Case(Output("train"), "my_molecules.hdf5"),
+)
+outputs = both.select(pipeline)
+outputs["train"][:].source    # 0 for the crystals, 1 for the molecules
+```
+
+- **A dataset is named as it was given** to `load_dataset`: `"mp-20"`, or the path of a
+  file. These are the names of `dataset.sources`, of `BySource` and of `loader.sources`.
+- `structures.source` is the position of the dataset of each structure in
+  `dataset.sources`, in every batch of the dataset and of its outputs.
+- A label or a property of one dataset only is `NaN` for the structures of the others:
+  `StandardSplit`, which reads `split`, is given the structures of mp-20 only, below a
+  `BySource`.
+- `BySource` reads nothing: where each structure comes from is known from the files. A
+  dataset without a child raises an error, as for `ByProperty`; a name which is not a source
+  raises one before anything is computed.
+- The arguments of Hugging Face (`revision`, `token`) are the ones of one dataset: open
+  each one, `load_dataset("mp-20", revision="...")` or `HDF5Dataset.from_hub(...)`, then
+  join them with `HDF5Dataset.concat([a, b], names=["a", "b"])`.
+- A dataset in memory is joined the same way, `InMemoryDataset.concat([a, b], ["a", "b"])`,
+  and selected by `select`.
+
 ### Keeping the selections
 
 `select` keeps the selections in a JSON file: the indices of each one, the pipeline which made
@@ -232,6 +311,7 @@ file.
 | a file, `load_dataset("mp-20.hdf5", ...)` | `mp-20.selections.<digest>.json`, next to the file |
 | some rows of a file: an output, a subset | `mp-20.rows-<hash>.selections.<digest>.json`, next to the file |
 | a file in a directory which cannot be written | `selections/local/<hash of its path>/…` in the cache of torchms |
+| several datasets, `load_dataset(["lematerial", "mp-20"], ...)` | `selections/union/<hash of the datasets>/union.selections.<digest>.json` in the cache of torchms |
 | a dataset held in memory | none: computed at each call |
 
 - The cache of torchms is `$TORCHMS_CACHE`, `~/.cache/torchms` by default. A dataset of
@@ -242,6 +322,8 @@ file.
 - The file records the number of structures of the dataset: `select` raises an error for a
   dataset of another size, or for a file made by another pipeline.
 - The file read alone, `Selections.load(file)`, gives the same indices, `outputs.indices(name)`.
+- The file of several datasets is named after them in their order, a published one by its
+  repository and its revision: `["mp-20", "qm9"]` and `["qm9", "mp-20"]` have their own.
 
 ### Pipelines in YAML
 
@@ -507,7 +589,7 @@ test = auto_loader(mp20["test"], batch_size=512, transform=graphs)
 for structures in train:
     crystal = structures.pbc.all(dim=1)       # (128,): False for the molecules
     structures.properties["homo"]             # NaN for the crystals
-    structures.source                         # (128,): the position of its dataset in the call
+    structures.source                         # (128,): its dataset in train.sources
 ```
 
 - Without `shares`, the datasets are one after the other. With them, every batch holds a
@@ -517,9 +599,12 @@ for structures in train:
 - The datasets of a loader are held in memory together, on the GPU if they fit there, in RAM
   otherwise: `auto_loader` raises an error if they do not fit. Each call decides for its own
   datasets, from the memory free when it is called: make the loader of training first.
-- `structures.source` gives the position of the dataset of each structure in the call. A loss
-  can route each structure to the head of its dataset, or take a label from some datasets
-  only: energies of different functionals are not compared.
+- `structures.source` gives the dataset of each structure, its position in
+  `loader.sources`: one per dataset of the call, in their order, and one per dataset of an
+  output of a pipeline on several (see
+  [Several datasets in one share](#several-datasets-in-one-share)). A loss can route each
+  structure to the head of its dataset, or take a label from some datasets only: energies of
+  different functionals are not compared.
 - A batch has the properties of all the datasets, `NaN` for the structures of a dataset
   without them. The graph of a molecule has no periodic image: its `edge_shift` is zero. See
   [Periodicity](../design/periodicity.md).
@@ -543,6 +628,65 @@ call.
 |---|---|---|
 | `"shortest"`, the default | when a dataset cannot fill its share any more. No structure is given twice, and with `shuffle=True` the larger dataset gives other structures at each epoch. | 424 batches: every crystal, 27,136 of the molecules |
 | `"longest"` | when every structure of every dataset has been given. The smaller ones are gone through several times. | 3,898 batches: every molecule, the crystals about nine times |
+
+### Several datasets in one share
+
+A share is given to a dataset. For several datasets in one share, mixed by their sizes
+inside it, give the share to one dataset made of them: the output of
+[a pipeline on several datasets](#several-datasets-in-one-pipeline). Here the small
+structures of LeMat-Bulk and the training set of MP-20 are half of every batch together,
+and the molecules of QM9 the other half:
+
+```{.python notest}
+from torchms.data import Filter, auto_loader, load_dataset
+from torchms.data.loader import BySource, Case, Keep, Output, Split, StandardSplit
+
+crystals = BySource(
+    Case(Keep(Output("train"), Filter(max_atoms=16)), "lematerial"),     # A
+    Case(StandardSplit(Output("train"), Output("val"), Output("test")), "mp-20"),  # B
+)
+molecules = Split(Output("train"), Output("val"), ratios=(0.9, 0.1), seed=0)  # C
+
+ab = load_dataset(["lematerial", "mp-20"], select=crystals)
+c = load_dataset("qm9", select=molecules)
+
+# in every batch: 64 of A and B together, 64 of C
+train = auto_loader(
+    ab["train"], c["train"], batch_size=128, shares=(0.5, 0.5), shuffle=True
+)
+train.sources              # ('lematerial', 'mp-20', 'qm9'), by structures.source
+```
+
+- `ab["train"]` is one dataset, so one share: the outputs named `train` below both cases are
+  [joined](#joining-outputs-by-name).
+- Inside its half, A and B are in the proportions of their sizes, which vary from batch to
+  batch with `shuffle=True`: here mostly LeMat-Bulk. For a fixed share of each, give them to
+  `auto_loader` as two datasets, `shares=(0.25, 0.25, 0.5)`.
+- `structures.source` still tells the three datasets apart: 0, 1 and 2 by `train.sources`.
+- `epoch="shortest"` ends the epoch with the share which runs out first: A and B together, or
+  C.
+
+The same with files of your own, the crystals of `my_structures.hdf5` split, every molecule of
+`my_molecules.hdf5` for training, together half of every batch of 4:
+
+```python
+from torchms.data import auto_loader, load_dataset
+from torchms.data.loader import BySource, Case, Output, Split
+
+pipeline = BySource(
+    Case(
+        Split(Output("train"), Output("val"), ratios=(0.5, 0.5), seed=0),
+        "my_structures.hdf5",
+    ),
+    Case(Output("train"), "my_molecules.hdf5"),
+)
+mine = load_dataset(["my_structures.hdf5", "my_molecules.hdf5"], select=pipeline)
+
+train = auto_loader(
+    mine["train"], "structures.hdf5", batch_size=4, shares=(0.5, 0.5), device="cpu"
+)
+train.sources   # ('my_structures.hdf5', 'my_molecules.hdf5', 'structures.hdf5')
+```
 
 ### From a configuration file
 
@@ -587,16 +731,16 @@ train, val = loaders["train"], loaders["val"]
 
 | Key | What it is |
 |---|---|
-| `datasets.<name>.source` | the argument of `load_dataset`: a published name or a path |
+| `datasets.<name>.source` | the argument of `load_dataset`: a published name or a path, or a list of them, [one dataset](#several-datasets-in-one-pipeline) |
 | `datasets.<name>.select` | the pipeline, [as YAML writes it](#pipelines-in-yaml). Without it, the output `all` |
-| `datasets.<name>.revision` | the revision of a published dataset |
+| `datasets.<name>.revision` | the revision of a published dataset, not of a list |
 | `loaders.<name>.datasets` | the outputs given to `auto_loader`: `dataset`, `output` and `share` |
 | `loaders.<name>.transform`, `augment` | the transform and the augmentations of the loader, see below |
 | `loaders.<name>.batch_size`, `shuffle`, `drop_last`, `epoch` | the arguments of `auto_loader` |
 
 - **A pipeline is written once, under its dataset.** Every loader that takes an output of it
-  shares the same selection, so `train` and `val` can't overlap. Each dataset is selected
-  once, and its selections are kept next to its file.
+  shares the same selection, so the parts of a `Split` given to `train` and `val` can't
+  overlap. Each dataset is selected once, and its selections are kept next to its file.
 - **Shares:** give every dataset of a loader a share, to mix them in fixed shares of every
   batch, or give none, to take them one after the other.
 - **Order:** the loaders are made in the order of the file, the training loader first. It
@@ -614,6 +758,53 @@ train, val = loaders["train"], loaders["val"]
   (`"loaders.train.datasets[0].output": the dataset "mp20" has no output "tset"`), shares
   that don't sum to 1, or shares on some datasets only.
 - **Loading a file imports the modules** its pipelines name: load trusted files only.
+
+[Several datasets in one share](#several-datasets-in-one-share) is written with a list as
+`source`: its pipeline joins the outputs `train` of both datasets, and the loader gives the
+joined output one share.
+
+```yaml
+datasets:
+  crystals:
+    source: [lematerial, mp-20]           # one dataset of both, named as written
+    select:
+      torchms.data.loader.BySource:
+        cases:
+          - value: lematerial              # A: the small structures of LeMat-Bulk
+            node:
+              torchms.data.loader.Keep:
+                condition:
+                  torchms.data.Filter: {max_atoms: 16}
+                child: train
+          - value: mp-20                   # B: the training set of MP-20
+            node:
+              torchms.data.loader.StandardSplit:
+                nodes: [train, val, test]
+  qm9:
+    source: qm9                            # C
+    select:
+      torchms.data.loader.Split:
+        ratios: [0.9, 0.1]
+        seed: 0
+        nodes: [train, val]
+
+loaders:
+  train:
+    batch_size: 128
+    shuffle: true
+    datasets:
+      - {dataset: crystals, output: train, share: 0.5}   # A and B together
+      - {dataset: qm9, output: train, share: 0.5}
+  val:
+    batch_size: 512
+    datasets:
+      - {dataset: crystals, output: val}
+      - {dataset: qm9, output: val}
+```
+
+[`examples/pipeline/joined.py`](https://github.com/materials-toolkits/torch-ms/blob/main/examples/pipeline/joined.py)
+reads the same configuration on files of example structures,
+[`joined.yaml`](https://github.com/materials-toolkits/torch-ms/blob/main/examples/pipeline/joined.yaml).
 
 In a file of hyperparameters, the configuration is one section among the others, read by
 `section`. Nested sections are joined by dots, and the errors name the whole path,

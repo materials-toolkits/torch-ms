@@ -240,6 +240,91 @@ class TestLoaders:
         assert calls == ["Split"]
 
 
+class TestSeveralDatasets:
+    """A dataset of several files, one pipeline, an output of joined names."""
+
+    @pytest.fixture(autouse=True)
+    def cache(self, tmp_path, monkeypatch):
+        """The selections of several files go to the cache of torchms."""
+        monkeypatch.setenv("TORCHMS_CACHE", str(tmp_path / "cache"))
+
+    @staticmethod
+    def config(tmp_path, files, extra: str = "") -> str:
+        """Crystals split, with every molecule in their train set "ab", half of
+        every batch; the crystals again as the other half."""
+        crystals, molecules = files
+        text = textwrap.dedent(f"""\
+            datasets:
+              both:
+                source: [{crystals}, {molecules}]
+                select:
+                  torchms.data.loader.BySource:
+                    cases:
+                      - node:
+                          torchms.data.loader.Split:
+                            ratios: [0.75, 0.25]
+                            seed: 0
+                            nodes: [ab, val]
+                        value: {crystals}
+                      - {{node: ab, value: {molecules}}}
+              again:
+                source: {crystals}
+            loaders:
+              train:
+                batch_size: 8
+                datasets:
+                  - {{dataset: both, output: ab, share: 0.5}}
+                  - {{dataset: again, share: 0.5}}
+            """) + textwrap.dedent(extra)
+        path = tmp_path / "several.yaml"
+        path.write_text(text)
+
+        return str(path)
+
+    def test_an_output_of_two_datasets_is_one_share(self, tmp_path, files):
+        config = DataConfig.load(self.config(tmp_path, files))
+        loader = config.make_loaders(device="cpu")["train"]
+
+        crystals, molecules = files
+        assert loader.sources == (crystals, molecules, crystals)
+
+        train = load_dataset(crystals, select=split()).indices("train").tolist()
+        ab = set(train) | set(range(100, 100 + N))
+        for batch in loader:
+            # half of the batch from the joined output, of both files
+            assert set(batch.source[:4].tolist()) <= {0, 1}
+            assert batch.source[4:].tolist() == [2] * 4
+            assert set(numbers(batch)[:4]) <= ab
+
+    def test_saved_then_read(self, tmp_path, files):
+        config = DataConfig.load(self.config(tmp_path, files))
+        config.save(tmp_path / "again.yaml")
+
+        assert DataConfig.load(tmp_path / "again.yaml") == config
+        assert config.datasets["both"].source == files
+        assert config.datasets["both"].outputs() == ["ab", "val"]
+
+    def test_a_revision_of_several_datasets(self, tmp_path, files):
+        text = Path(self.config(tmp_path, files)).read_text()
+        path = tmp_path / "revision.yaml"
+        path.write_text(
+            text.replace("    select:", "    revision: abc\n    select:", 1)
+        )
+
+        with pytest.raises(InvalidConfig, match='"datasets.both": a revision'):
+            DataConfig.load(path)
+
+    def test_an_empty_list(self, tmp_path, files):
+        text = Path(self.config(tmp_path, files)).read_text()
+        path = tmp_path / "empty.yaml"
+        first = text.index("source: [")
+        end = text.index("]", first) + 1
+        path.write_text(text[:first] + "source: []" + text[end:])
+
+        with pytest.raises(InvalidConfig, match="datasets.both.source"):
+            DataConfig.load(path)
+
+
 class TestErrors:
     @pytest.mark.parametrize(
         "loaders, message",

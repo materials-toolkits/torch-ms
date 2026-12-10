@@ -1,0 +1,47 @@
+# Two datasets together half of every batch of training, a third the other half.
+# Read by DataConfig.load("joined.yaml"), in the directory of the three files.
+datasets:
+  crystals:
+    # one dataset of both files: one pipeline, the structures named by their file
+    source: [crystals.hdf5, molecules.hdf5]
+    select:
+      torchms.data.loader.BySource:
+        cases:
+          # A: the crystals, split at random
+          - value: crystals.hdf5
+            node:
+              torchms.data.loader.Split:
+                ratios: [0.8, 0.2]
+                seed: 0
+                nodes: [train, val]
+          # B: the small molecules, all for training: joined to the train of A
+          - value: molecules.hdf5
+            node:
+              torchms.data.loader.Keep:
+                condition:
+                  torchms.data.Filter: {max_atoms: 3}
+                child: train
+  others:
+    # C
+    source: others.hdf5
+    select:
+      torchms.data.loader.Split:
+        ratios: [0.8, 0.2]
+        seed: 0
+        nodes: [train, val]
+loaders:
+  train:
+    batch_size: 16
+    shuffle: true
+    datasets:
+      # A and B together half of every batch, C the other half
+      - {dataset: crystals, output: train, share: 0.5}
+      - {dataset: others, output: train, share: 0.5}
+    transform: &graphs
+      torchms.graph.transforms.AddRadiusGraph: {radius: 5.0}
+  val:
+    batch_size: 32
+    datasets:
+      - {dataset: crystals, output: val}
+      - {dataset: others, output: val}
+    transform: *graphs

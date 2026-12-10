@@ -33,17 +33,69 @@ class Selection:
         indices: Positions of the structures in the dataset given to
             Node.selections, on the CPU, in ascending order without duplicates,
             shape (n,).
-        steps: Its route: the nodes from the first node of the pipeline to
-            the selection, the key of each node and of the child taken, see
-            Node.key. Two selections of the same dataset made by the same
-            steps are the same.
+        routes: The routes which selected it, one per Output of its name: the
+            nodes from the first node of the pipeline to the output, the key of
+            each node and of the child taken, see Node.key. A selection given
+            to a node has one route, the steps above it. Two selections of the
+            same dataset made by the same routes are the same.
     """
 
     indices: Int[torch.Tensor, "n"]
-    steps: tuple[str, ...] = ()
+    routes: tuple[tuple[str, ...], ...] = ((),)
 
     def __len__(self) -> int:
         return len(self.indices)
+
+    @property
+    def steps(self) -> tuple[str, ...]:
+        """The route of a selection given to a node, see routes.
+
+        Raises:
+            ValueError: If the selection was made by several outputs of the
+                same name, joined: it has several routes.
+        """
+        if len(self.routes) != 1:
+            raise ValueError(
+                f"the selection has {len(self.routes)} routes, joined by the "
+                "name of their outputs: see routes"
+            )
+
+        return self.routes[0]
+
+    def join(self, other: Selection) -> Selection:
+        """The structures of two selections, by outputs of the same name.
+
+        A structure of both is in the result once.
+
+        Examples:
+            >>> a = Selection(torch.tensor([0, 2, 5]), (("a",),))
+            >>> b = Selection(torch.tensor([2, 3]), (("b",),))
+            >>> joined = a.join(b)
+            >>> joined.indices, joined.routes
+            (tensor([0, 2, 3, 5]), (('a',), ('b',)))
+        """
+        # unique sorts: the indices stay ascending, without duplicates
+        indices = torch.unique(torch.cat([self.indices, other.indices]))
+
+        return Selection(indices, self.routes + other.routes)
+
+    @staticmethod
+    def merged(
+        results: dict[str, Selection], below: dict[str, Selection]
+    ) -> dict[str, Selection]:
+        """The selections named below several children, joined by name.
+
+        Args:
+            results: The selections of the children before.
+            below: The ones of the next child.
+        """
+        merged = dict(results)
+        for name, selection in below.items():
+            merged[name] = (
+                selection if name not in merged else merged[name].join(selection)
+            )
+
+        return merged
 
 
 @dataclass(frozen=True)
@@ -66,7 +118,9 @@ class Selections:
     code: dict[str, str] = field(default_factory=dict)
 
     FORMAT: ClassVar[str] = "torchms-selections"
-    VERSION: ClassVar[int] = 2
+    VERSION: ClassVar[int] = 3
+    # the versions read: 2 has one route per selection, its "steps"
+    READ_VERSIONS: ClassVar[tuple[int, ...]] = (2, 3)
 
     def __getitem__(self, name: str) -> Int[torch.Tensor, "n"]:
         """Indices of the structures of a selection, in the dataset.
@@ -97,9 +151,9 @@ class Selections:
         """Names of the selections."""
         return list(self.selections)
 
-    def routes(self) -> dict[str, tuple[str, ...]]:
-        """The steps of each selection, by name: the ones of Node.routes."""
-        return {name: selection.steps for name, selection in self.selections.items()}
+    def routes(self) -> dict[str, tuple[tuple[str, ...], ...]]:
+        """The routes of each selection, by name: the ones of Node.routes."""
+        return {name: selection.routes for name, selection in self.selections.items()}
 
     @staticmethod
     def default_file(dataset: Dataset, digest: str) -> str | None:
@@ -133,6 +187,9 @@ class Selections:
         if not isinstance(dataset, HDF5Dataset):
             return None
 
+        if len(dataset.files) > 1:
+            return Selections.union_file(dataset, digest)
+
         directory, name = os.path.split(os.path.abspath(dataset.hdf5_file))
         stem = os.path.splitext(name)[0]
         if dataset.indices is not None:
@@ -146,6 +203,53 @@ class Selections:
             directory = os.path.join(
                 cache_directory(), "selections", "local", path.hexdigest()[:12]
             )
+
+        return os.path.join(directory, f"{stem}.selections.{digest}.json")
+
+    @staticmethod
+    def union_file(dataset: HDF5Dataset, digest: str) -> str:
+        """The file of the selections of a pipeline on a dataset of several files.
+
+        In the cache of torchms, "selections/union/<hash>/", where the hash
+        says the files in their order: a file of Hugging Face by its
+        repository and its revision, which do not depend on where its cache
+        is, another file by its absolute path. The selections of some of its
+        rows have their own file, as for one file, see default_file.
+
+        Args:
+            dataset: A dataset of several files, see HDF5Dataset.concat.
+            digest: The digest of the pipeline, see Node.digest.
+
+        Examples:
+            >>> import tempfile
+            >>> from torchms.data.batching import Structures
+            >>> with tempfile.TemporaryDirectory() as directory:
+            ...     files = [os.path.join(directory, f"{n}.hdf5") for n in "ab"]
+            ...     for file in files:
+            ...         HDF5Dataset.from_structures(file, Structures.diamond())
+            ...     both = HDF5Dataset(files)
+            ...     file = Selections.union_file(both, "3f9a1c0b7e2d")
+            >>> os.path.relpath(file, cache_directory()).split(os.sep)[:2]
+            ['selections', 'union']
+            >>> os.path.basename(file)
+            'union.selections.3f9a1c0b7e2d.json'
+        """
+        names = []
+        for file in dataset.files:
+            hub = Selections.hub_directory(file)
+            if hub is None:
+                names.append(os.path.abspath(file))
+            else:
+                # the repository, its revision and the file in it
+                where = os.path.relpath(hub, cache_directory())
+                names.append(f"hub:{where}/{os.path.basename(file)}")
+
+        path = hashlib.sha256("\n".join(names).encode()).hexdigest()[:12]
+        directory = os.path.join(cache_directory(), "selections", "union", path)
+
+        stem = "union"
+        if dataset.indices is not None:
+            stem = f"{stem}.{Selections.rows_tag(dataset.indices)}"
 
         return os.path.join(directory, f"{stem}.selections.{digest}.json")
 
@@ -214,7 +318,7 @@ class Selections:
             "code": self.code,
             "selections": {
                 name: {
-                    "steps": list(selection.steps),
+                    "routes": [list(route) for route in selection.routes],
                     "indices": selection.indices.tolist(),
                 }
                 for name, selection in self.selections.items()
@@ -250,10 +354,11 @@ class Selections:
         with open(file, "r", encoding="utf-8") as source:
             content = json.load(source)
 
-        if content.get("format") != cls.FORMAT or content.get("version") != cls.VERSION:
+        version = content.get("version")
+        if content.get("format") != cls.FORMAT or version not in cls.READ_VERSIONS:
             raise ValueError(
                 f"{os.fspath(file)} is not a file of selections of version "
-                f"{cls.VERSION}"
+                f"{' or '.join(str(read) for read in cls.READ_VERSIONS)}"
             )
 
         size = int(content["num_structures"])
@@ -281,7 +386,11 @@ class Selections:
                     "duplicates"
                 )
 
-            selections[name] = Selection(indices, tuple(saved["steps"]))
+            if version == 2:
+                routes = (tuple(saved["steps"]),)
+            else:
+                routes = tuple(tuple(route) for route in saved["routes"])
+            selections[name] = Selection(indices, routes)
 
         return cls(
             size, selections, content.get("pipeline"), dict(content.get("code", {}))

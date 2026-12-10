@@ -109,34 +109,39 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
 
     def named(  # pylint: disable=unused-argument
         self, steps: tuple[str, ...]
-    ) -> dict[str, tuple[str, ...]]:
-        """Selections named by the node itself, with their steps: none."""
+    ) -> dict[str, tuple[tuple[str, ...], ...]]:
+        """Selections named by the node itself, with their routes: none."""
         return {}
 
-    def routes(self, steps: tuple[str, ...] = ()) -> dict[str, tuple[str, ...]]:
-        """The route of each selection below the node, without computing it.
+    def routes(
+        self, steps: tuple[str, ...] = ()
+    ) -> dict[str, tuple[tuple[str, ...], ...]]:
+        """The routes of each selection below the node, without computing it.
 
-        A route is the steps from the first node of the pipeline to a named
-        selection: the ones evaluate gives it, which the cache compares.
+        A route is the steps from the first node of the pipeline to an Output:
+        the ones evaluate gives it, which the cache compares. Outputs of the
+        same name are one selection, the structures of all of them, with a
+        route each, in the order of the pipeline.
 
         Args:
             steps: Steps from the root to this node.
 
         Returns:
-            The steps from the root to each selection, by name.
+            The routes from the root to each selection, by name.
 
-        Raises:
-            ValueError: If two selections have the same name.
+        Examples:
+            >>> from torchms.data.loader import Split
+            >>> split = Split(Output("a"), Output("b"), Output("a"), ratios=(0.4, 0.2, 0.4))
+            >>> for route in split.routes()["a"]:
+            ...     print(route)
+            ('Split(fractions=(0.4, 0.2, 0.4), seed=0)[0]',)
+            ('Split(fractions=(0.4, 0.2, 0.4), seed=0)[2]',)
         """
         merged = self.named(steps)
         for index, child in enumerate(self.children):
             below = child.routes(self.child_steps(steps, index))
-
-            repeated = sorted(merged.keys() & below.keys())
-            if len(repeated) > 0:
-                raise ValueError(f"names given to several selections: {repeated}")
-
-            merged = {**merged, **below}
+            for name, routes in below.items():
+                merged[name] = merged.get(name, ()) + routes
 
         return merged
 
@@ -225,9 +230,11 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
             # mask keeps the order, the indices of the child stay ascending
             local = masks[index].nonzero().squeeze(1)
             part = Selection(
-                selection.indices[local], self.child_steps(selection.steps, index)
+                selection.indices[local], (self.child_steps(selection.steps, index),)
             )
-            results.update(child.evaluate(dataset, config, device, part))
+            results = Selection.merged(
+                results, child.evaluate(dataset, config, device, part)
+            )
 
         return results
 
@@ -270,9 +277,9 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
             structures of each one in the dataset.
 
         Raises:
-            ValueError: If two selections have the same name, if a node does
-                not give one row per child, or if the file of the selections is
-                the one of another pipeline or of a dataset of another size.
+            ValueError: If a node does not give one row per child, or if the
+                file of the selections is the one of another pipeline or of a
+                dataset of another size.
         """
         plain = dataset.with_transform(None)
         num_structures = len(plain)
@@ -334,7 +341,13 @@ class Node(ABC):  # pylint: disable=too-many-public-methods
             >>> len(Output("a").digest())
             12
         """
-        text = json.dumps(self.routes(), sort_keys=True)
+        # a selection of one output is written by its route, as before outputs
+        # of the same name were joined: the digests of those pipelines stay
+        routes = {
+            name: routes[0] if len(routes) == 1 else routes
+            for name, routes in self.routes().items()
+        }
+        text = json.dumps(routes, sort_keys=True)
 
         return hashlib.sha256(text.encode()).hexdigest()[:12]
 
@@ -715,7 +728,7 @@ class Output(Node):
 
     Examples:
         >>> Output("train").routes()
-        {'train': ()}
+        {'train': ((),)}
     """
 
     name: str
@@ -724,8 +737,8 @@ class Output(Node):
         if len(self.name) == 0:
             raise ValueError("a selection must have a name")
 
-    def named(self, steps: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
-        return {self.name: steps}
+    def named(self, steps: tuple[str, ...]) -> dict[str, tuple[tuple[str, ...], ...]]:
+        return {self.name: (steps,)}
 
     def to_mapping(self) -> str | dict[str, Any]:
         return self.name
@@ -756,7 +769,7 @@ class Branch(Node):
 
     Examples:
         >>> Branch(Output("a"), Output("b")).routes(("x",))
-        {'a': ('x',), 'b': ('x',)}
+        {'a': (('x',),), 'b': (('x',),)}
     """
 
     nodes: tuple[Node, ...] = field(repr=False)
@@ -787,9 +800,11 @@ class Branch(Node):
         for index, child in enumerate(self.children):
             # the same indices, not copied
             part = Selection(
-                selection.indices, self.child_steps(selection.steps, index)
+                selection.indices, (self.child_steps(selection.steps, index),)
             )
-            results.update(child.evaluate(dataset, config, device, part))
+            results = Selection.merged(
+                results, child.evaluate(dataset, config, device, part)
+            )
 
         return results
 

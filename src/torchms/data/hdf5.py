@@ -101,22 +101,120 @@ class HDF5Dataset(Dataset):
 
     def __init__(
         self,
-        hdf5_file: str | os.PathLike,
+        hdf5_file: str | os.PathLike | Sequence[str | os.PathLike],
         transform: Callable[[Structures], Structures] | None = None,
         indices: Indices | None = None,
+        sources: Sequence[str] | None = None,
     ):
-        self.hdf5_file = os.fspath(hdf5_file)
+        if isinstance(hdf5_file, (str, os.PathLike)):
+            hdf5_file = [hdf5_file]
+        self.files = tuple(os.fspath(file) for file in hdf5_file)
+        if len(self.files) == 0:
+            raise ValueError("a dataset has at least one file")
+
+        self.sources = tuple(self.files if sources is None else sources)
+        if len(self.sources) != len(self.files):
+            raise ValueError(
+                f"one source name per file: {len(self.files)} files, "
+                f"{len(self.sources)} names"
+            )
+
         self.transform = transform
         self.indices: np.ndarray | None = None
 
         self._data_file: h5py.File | None = None
         self._pid: int | None = None
 
-        # opened now, to fail here if the file cannot be read
-        num_rows = self.dataset("num_atoms").shape[0]
+        # the files of a dataset of several, each one read as a dataset
+        self.parts: tuple[HDF5Dataset, ...] = ()
+        if len(self.files) > 1:
+            self.parts = tuple(HDF5Dataset(file) for file in self.files)
+            sizes = torch.tensor([len(part) for part in self.parts])
+            # rows of the files one after the other: rows of the file i are
+            # file_ptr[i] to file_ptr[i + 1]
+            self.file_ptr = F.pad(torch.cumsum(sizes, dim=0), (1, 0)).numpy()
+        else:
+            # opened now, to fail here if the file cannot be read
+            self.file_ptr = np.array([0, self.dataset("num_atoms").shape[0]])
 
         if indices is not None:
-            self.indices = as_indices(indices, num_rows)
+            self.indices = as_indices(indices, int(self.file_ptr[-1]))
+
+    @classmethod
+    def concat(
+        cls,
+        datasets: Sequence["HDF5Dataset"],
+        names: Sequence[str] | None = None,
+        transform: Callable[[Structures], Structures] | None = None,
+    ) -> "HDF5Dataset":
+        """One dataset with the structures of several files, one after the other.
+
+        Nothing is read nor copied: the structures stay in their files. The
+        dataset reads its structures from the file of each one, and is
+        selected by a pipeline, subset or given to auto_loader as a dataset of
+        one file is.
+
+        Each structure keeps where it comes from: Structures.source is the
+        position of its file, and sources their names. A file without a
+        property of the others gives NaN for it.
+
+        Args:
+            datasets: Datasets of whole files, without transform: what
+                HDF5Dataset(file), from_hub or load_dataset(name) give.
+            names: Name of each source, the paths of the files by default.
+                load_dataset([...]) names them by the names it is given.
+            transform: Optional transform applied to each batch of structures.
+
+        Raises:
+            ValueError: If there is no dataset, if a dataset is a subset, has
+                several files or a transform, or if there is not one name per
+                dataset.
+
+        Examples:
+            >>> import tempfile
+            >>> with tempfile.TemporaryDirectory() as directory:
+            ...     crystals = os.path.join(directory, "crystals.hdf5")
+            ...     molecules = os.path.join(directory, "molecules.hdf5")
+            ...     HDF5Dataset.from_structures(crystals, [Structures.diamond()] * 3)
+            ...     HDF5Dataset.from_structures(molecules, [Structures.water()] * 2)
+            ...     both = HDF5Dataset.concat(
+            ...         [HDF5Dataset(crystals), HDF5Dataset(molecules)], ["c", "m"]
+            ...     )
+            ...     batch = both[[4, 0, 3]]
+            ...     len(both), both.sources, batch.source, batch.num_atoms
+            (5, ('c', 'm'), tensor([1, 0, 1]), tensor([3, 8, 3]))
+        """
+        if len(datasets) == 0:
+            raise ValueError("there must be at least one dataset")
+
+        for position, dataset in enumerate(datasets):
+            if (
+                len(dataset.files) != 1
+                or dataset.indices is not None
+                or dataset.transform is not None
+            ):
+                raise ValueError(
+                    f"the dataset {position} is not a whole file without "
+                    "transform: give the datasets of the files, then select or "
+                    "subset the dataset concat gives"
+                )
+
+        files = [dataset.files[0] for dataset in datasets]
+        return cls(files, transform, sources=names)
+
+    @property
+    def hdf5_file(self) -> str:
+        """Path of the file of a dataset of one file.
+
+        Raises:
+            ValueError: If the dataset has several files, see files.
+        """
+        if len(self.files) != 1:
+            raise ValueError(
+                f"the dataset has {len(self.files)} files, see files: {list(self.files)}"
+            )
+
+        return self.files[0]
 
     @property
     def data_file(self) -> h5py.File:
@@ -143,6 +241,8 @@ class HDF5Dataset(Dataset):
 
         Raises:
             KeyError: If the file has no dataset with this name.
+            ValueError: If the dataset has several files: the arrays of each
+                one are the ones of its dataset in parts.
         """
         dataset = self.data_file[name]
 
@@ -156,7 +256,38 @@ class HDF5Dataset(Dataset):
         if self.indices is not None:
             return len(self.indices)
 
-        return self.dataset("num_atoms").shape[0]
+        return int(self.file_ptr[-1])
+
+    def num_atoms_total(self) -> int:
+        """Number of atoms of the structures of the dataset, without reading them."""
+        if len(self.parts) > 0:
+            rows = np.arange(len(self)) if self.indices is None else self.indices
+            return sum(
+                part.subset(local).num_atoms_total()
+                for part, local in self.split_by_file(rows)
+            )
+
+        if self.indices is None:
+            return self.dataset("x").shape[0]
+
+        return int(self.dataset("num_atoms")[...][self.indices].sum())
+
+    def split_by_file(self, rows: np.ndarray) -> list[tuple["HDF5Dataset", np.ndarray]]:
+        """Rows of the files of a dataset of several, file by file.
+
+        Args:
+            rows: Rows of the files one after the other, see rows, shape (n,).
+
+        Returns:
+            For each file with at least one of the rows, in their order: its
+            dataset and the rows in it, in the order given.
+        """
+        file_of = np.searchsorted(self.file_ptr, rows, side="right") - 1
+
+        return [
+            (self.parts[file], rows[file_of == file] - self.file_ptr[file])
+            for file in np.unique(file_of)
+        ]
 
     def rows(self, indices: np.ndarray) -> np.ndarray:
         """Rows of the file of structures of the dataset.
@@ -198,13 +329,13 @@ class HDF5Dataset(Dataset):
         """
         rows = self.rows(as_indices(indices, len(self)))
 
-        return HDF5Dataset(self.hdf5_file, self.transform, rows)
+        return HDF5Dataset(self.files, self.transform, rows, self.sources)
 
     def with_transform(
         self, transform: Callable[[Structures], Structures] | None
     ) -> "HDF5Dataset":
         """The same dataset with another transform."""
-        return HDF5Dataset(self.hdf5_file, transform, self.indices)
+        return HDF5Dataset(self.files, transform, self.indices, self.sources)
 
     def select(
         self,
@@ -252,11 +383,23 @@ class HDF5Dataset(Dataset):
         """Whether the file says which structures are periodic.
 
         A file without it holds crystals only: every structure is periodic.
+        A dataset of several files says it if one of them does.
         """
+        if len(self.parts) > 0:
+            return any(part.has_pbc() for part in self.parts)
+
         return "pbc" in self.data_file
 
     def property_names(self) -> list[str]:
-        """Names of the properties of the file read in Structures.properties."""
+        """Names of the properties of the file read in Structures.properties.
+
+        Of a dataset of several files, the properties of every file, in the
+        order they are met: NaN for the structures of a file without it.
+        """
+        if len(self.parts) > 0:
+            names = (name for part in self.parts for name in part.property_names())
+            return list(dict.fromkeys(names))
+
         group = self.data_file.get(PROPERTIES_GROUP)
 
         if not isinstance(group, h5py.Group):
@@ -332,6 +475,9 @@ class HDF5Dataset(Dataset):
         # the rows of the file of the structures asked
         indices = self.rows(indices)
 
+        if len(self.parts) > 0:
+            return self.read_files(indices)
+
         # Load structure data from indices
         lattice = self.read("lattice", indices)
         num_atoms = self.read("num_atoms", indices)
@@ -374,6 +520,40 @@ class HDF5Dataset(Dataset):
             properties=properties,
             _validate=True,
         )
+
+        if self.transform is not None:
+            samples = self.transform(samples)
+
+        return samples
+
+    def read_files(self, rows: np.ndarray) -> Structures:
+        """Structures of a dataset of several files, by their rows.
+
+        Each file reads its rows in one call, then the structures are put back
+        in the order asked. Structures.source is the position of their file.
+
+        Args:
+            rows: Rows of the files one after the other, in any order, shape (n,).
+        """
+        if len(rows) == 0:
+            samples = self.parts[0][rows]
+        else:
+            parts, positions = [], []
+            file_of = np.searchsorted(self.file_ptr, rows, side="right") - 1
+            for file, (part, local) in zip(
+                np.unique(file_of), self.split_by_file(rows)
+            ):
+                read = part[local]
+                source = torch.full_like(read.source, int(file))
+                parts.append(dataclasses.replace(read, source=source))
+                positions.append(np.nonzero(file_of == file)[0])
+
+            samples = Structures.collate(parts)
+            order = np.concatenate(positions)
+            if not bool((order[1:] > order[:-1]).all()):
+                # the structures of the files one after the other, put back in
+                # the order of the rows
+                samples = samples.select(torch.from_numpy(np.argsort(order)))
 
         if self.transform is not None:
             samples = self.transform(samples)

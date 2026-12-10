@@ -60,3 +60,23 @@ def test_mixed_sets(monkeypatch, capsys, tmp_path):
     # 10 small structures of lematerial and 100 of mp-20, 32 per batch
     assert "val: 110 structures, 4 batches" in out
     assert "first batch: 4 / 2 / 2" in out
+
+
+def test_joined(monkeypatch, capsys, tmp_path):
+    """Two files of example structures together half of every batch."""
+    script = EXAMPLES / "pipeline" / "joined.py"
+    monkeypatch.setattr(sys, "argv", [str(script), "--device", "cpu"])
+    monkeypatch.setenv("TORCHMS_CACHE", str(tmp_path / "cache"))
+
+    runpy.run_path(str(script), run_name="__main__")
+
+    out = capsys.readouterr().out
+    assert (
+        "datasets of train: ['crystals.hdf5', 'molecules.hdf5', 'others.hdf5']" in out
+    )
+    # 80 crystals and 50 molecules, 80 others: the others run out first, 8 by batch
+    assert "train: 10 batches per epoch" in out
+    assert "val: 40 structures, 2 batches" in out
+    batch = next(line for line in out.splitlines() if line.startswith("a batch"))
+    crystals, molecules, others = (int(n) for n in batch.split(": ")[1].split(" / "))
+    assert crystals + molecules == 8 and others == 8

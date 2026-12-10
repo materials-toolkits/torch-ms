@@ -11,36 +11,44 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+import numpy as np
 import torch
 from jaxtyping import Bool
 
 from torchms.config import InvalidConfig, _build
 from torchms.data.batching import Structures
+from torchms.data.hdf5 import HDF5Dataset
+from torchms.data.loader.config import LoaderConfig
 from torchms.data.loader.node import Node
+from torchms.data.loader.selections import Dataset, Selection
 
 
 @dataclass(frozen=True)
 class Case:
-    """A child of a ByProperty, with the value of the property it is given.
+    """A child of a ByProperty or a BySource, with the value it is given.
 
     Attributes:
         node: The child.
-        value: The value of the property of the structures given to it.
+        value: The value of the property of the structures given to it, for
+            ByProperty, or the name of their source, for BySource.
 
     Examples:
         >>> from torchms.data.loader import Output
         >>> Case(Output("molecules"), 1).to_mapping()
         {'node': 'molecules', 'value': 1.0}
+        >>> Case(Output("crystals"), "mp-20").to_mapping()
+        {'node': 'crystals', 'value': 'mp-20'}
     """
 
     node: Node
-    value: float
+    value: float | str
 
     def __post_init__(self):
         if not isinstance(self.node, Node):
             raise TypeError(f"the node of a case is a node, not {self.node!r}")
 
-        object.__setattr__(self, "value", float(self.value))
+        if not isinstance(self.value, str):
+            object.__setattr__(self, "value", float(self.value))
 
     def to_mapping(self) -> dict[str, Any]:
         """The case as YAML writes it: its node and its value."""
@@ -56,9 +64,10 @@ class Case:
         if not isinstance(value, Mapping) or set(value) != {"node", "value"}:
             raise InvalidConfig(f'"{where}" must be a node and a value')
 
+        given = value["value"]
         return Case(
             Node.from_mapping(value["node"], f"{where}.node"),
-            _build(float, value["value"], f"{where}.value"),
+            given if isinstance(given, str) else _build(float, given, f"{where}.value"),
         )
 
 
@@ -106,6 +115,11 @@ class ByProperty(Node):
                     "the children of ByProperty are given with their values, "
                     f"Case(node, value), not {case!r}"
                 )
+            if isinstance(case.value, str):
+                raise TypeError(
+                    f'the value of a case of ByProperty is a number, not "{case.value}": '
+                    "the source of the structures is read by BySource"
+                )
 
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "cases", tuple(cases))
@@ -117,7 +131,7 @@ class ByProperty(Node):
     @property
     def values(self) -> tuple[float, ...]:
         """The value of each child, in their order."""
-        return tuple(case.value for case in self.cases)
+        return tuple(float(case.value) for case in self.cases)
 
     @property
     def children(self) -> tuple[Node, ...]:
@@ -188,6 +202,133 @@ class ByProperty(Node):
 
 
 @dataclass(frozen=True, init=False)
+class BySource(Node):
+    """Give each structure to the child of the dataset it comes from.
+
+    For a pipeline on several datasets, load_dataset(["lematerial", "mp-20"],
+    select=pipeline): each child is given with the name of its dataset, as a
+    Case, BySource(Case(Output("crystals"), "mp-20"), Case(Output("molecules"),
+    "qm9")). The names are the sources of the dataset selected, the names
+    given to load_dataset (see HDF5Dataset.concat).
+
+    The structures are not read: where each one comes from is known from the
+    dataset. Every structure must have the dataset of a child, as for
+    ByProperty: a Keep before the node drops structures on purpose, or give the
+    datasets you do not cut the same Output.
+
+    Attributes:
+        cases: The children with the names of their datasets, in their order.
+
+    Examples:
+        >>> from torchms.data.loader import Output
+        >>> from torchms.data.memory import InMemoryDataset
+        >>> node = BySource(Case(Output("c"), "crystals"), Case(Output("m"), "molecules"))
+        >>> node
+        BySource(names=('crystals', 'molecules'))
+        >>> crystals = InMemoryDataset(Structures.collate([Structures.diamond()] * 2))
+        >>> molecules = InMemoryDataset(Structures.collate([Structures.water()] * 3))
+        >>> both = InMemoryDataset.concat([crystals, molecules], ["crystals", "molecules"])
+        >>> selections = node.selections(both, cache=False)
+        >>> selections["c"], selections["m"]
+        (tensor([0, 1]), tensor([2, 3, 4]))
+    """
+
+    cases: tuple[Case, ...] = field(repr=False)
+
+    def __init__(self, *cases: Case):
+        if len(cases) == 0:
+            raise ValueError("BySource must have cases")
+
+        for case in cases:
+            if not isinstance(case, Case) or not isinstance(case.value, str):
+                raise TypeError(
+                    "the children of BySource are given with the names of their "
+                    f'datasets, Case(node, "name"), not {case!r}'
+                )
+
+        names = [case.value for case in cases]
+        if len(set(names)) != len(names):
+            raise ValueError(f"BySource has a dataset given twice: {names}")
+
+        object.__setattr__(self, "cases", tuple(cases))
+
+    def __repr__(self) -> str:
+        # the key of the parts in the files of selections
+        return f"BySource(names={self.names!r})"
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """The name of the dataset of each child, in their order."""
+        return tuple(str(case.value) for case in self.cases)
+
+    @property
+    def children(self) -> tuple[Node, ...]:
+        return tuple(case.node for case in self.cases)
+
+    @classmethod
+    def from_settings(cls, settings: Mapping[str, Any], where: str) -> Node:
+        unknown = sorted(set(settings) - {"cases"})
+        if unknown:
+            raise InvalidConfig(f'unknown fields {unknown} in "{where}"')
+
+        written = Node.listed(settings.get("cases"), f"{where}.cases")
+        return cls(
+            *(
+                Case.from_mapping(item, f"{where}.cases[{index}]")
+                for index, item in enumerate(written)
+            )
+        )
+
+    @staticmethod
+    def sources_of(dataset: Dataset, indices: torch.Tensor) -> torch.Tensor:
+        """The source of some structures of a dataset, without reading them.
+
+        Args:
+            dataset: A dataset from files or in memory.
+            indices: Positions of the structures in the dataset, on the CPU.
+
+        Returns:
+            The position of the source of each one in dataset.sources, on the CPU.
+        """
+        if isinstance(dataset, HDF5Dataset):
+            rows = dataset.rows(indices.numpy())
+            files = np.searchsorted(dataset.file_ptr, rows, side="right") - 1
+            return torch.from_numpy(files).long()
+
+        return dataset.structures.source[indices.to(dataset.device())].cpu()
+
+    def dispatch(
+        self,
+        dataset: Dataset,
+        config: LoaderConfig,
+        device: torch.device,
+        selection: Selection,
+    ) -> Bool[torch.Tensor, "n_children n"]:
+        # where each structure comes from is known without reading it
+        sources = list(dataset.sources)
+        unknown = [name for name in self.names if name not in sources]
+        if unknown:
+            raise ValueError(
+                f"{self!r}: the dataset has no source {unknown}, its sources are "
+                f"{sources}"
+            )
+
+        positions = torch.tensor([sources.index(name) for name in self.names])
+        given = BySource.sources_of(dataset, selection.indices)
+        masks = positions[:, None] == given[None, :]
+
+        lost = (~masks.any(dim=0)).nonzero().squeeze(1)
+        if len(lost) > 0:
+            missing = sorted({sources[int(source)] for source in given[lost]})
+            raise ValueError(
+                f"{len(lost)} structures come from {missing}, without a child of "
+                f"{self!r}: give a case to each dataset, or filter them before"
+            )
+
+        return masks
+
+
+@dataclass(frozen=True, init=False)
 class StandardSplit(Node):
     """Give back the published split of a dataset: train, val and test of mp-20.
 
@@ -206,7 +347,7 @@ class StandardSplit(Node):
     Examples:
         >>> from torchms.data.loader import Output
         >>> StandardSplit(Output("train"), Output("test")).routes()["test"]
-        ("StandardSplit(name='split', values=None)[1]",)
+        (("StandardSplit(name='split', values=None)[1]",),)
     """
 
     nodes: tuple[Node, ...] = field(repr=False)
