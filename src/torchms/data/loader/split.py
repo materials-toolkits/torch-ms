@@ -44,7 +44,7 @@ class Split(Node):
         >>> from torchms.data.loader import Output
         >>> split = Split(Output("train"), Output("test"), ratios=(0.8, 0.2))
         >>> split
-        Split(fractions=(0.8, 0.2), seed=0)
+        Split(ratios=(0.8, 0.2), seed=0)
         >>> split.routes()["test"]
         ('Split(fractions=(0.8, 0.2), seed=0)[1]',)
         >>> split.to_mapping()["torchms.data.loader.split.Split"]
@@ -81,9 +81,13 @@ class Split(Node):
         object.__setattr__(self, "seed", seed)
 
     def __repr__(self) -> str:
+        return f"Split(ratios={self.ratios!r}, seed={self.seed!r})"
+
+    def key(self, child: int) -> str:
         # the key of the parts in the files of selections: kept as it is, the
-        # ratios were called fractions
-        return f"Split(fractions={self.ratios!r}, seed={self.seed!r})"
+        # ratios were called fractions, so that the digests and the files of
+        # the selections made before stay valid
+        return f"Split(fractions={self.ratios!r}, seed={self.seed!r})[{child}]"
 
     @property
     def children(self) -> tuple[Node, ...]:

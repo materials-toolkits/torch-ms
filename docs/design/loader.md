@@ -371,8 +371,8 @@ machine and your file.
 
 An `HDF5Dataset` goes to the `DataLoader` of PyTorch as it is, with no sampler and no collate
 function. A batch is read from the file in one call, in any order, and the `transform` of the
-dataset is applied once to the whole batch, in the workers. `random_split`, `Subset` and the
-other arguments of `DataLoader` work as usual.
+dataset is applied once to the whole batch, in the workers. `torch.utils.data.Subset` and the
+other arguments of `DataLoader` work as usual; a random split is a `Split` of a pipeline.
 
 ```{.python notest}
 from torch.utils.data import DataLoader

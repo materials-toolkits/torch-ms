@@ -414,7 +414,7 @@ class TestDatasets:
         )
 
         assert loader.config.storage == "ram"
-        assert "given" in loader.config.reasons[0]
+        assert loader.config.reasons[0] == "dataset in RAM: already there"
 
     def test_published_dataset(self, hdf5, monkeypatch):
         calls = []

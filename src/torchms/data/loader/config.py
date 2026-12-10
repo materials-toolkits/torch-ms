@@ -162,7 +162,8 @@ def auto_config(
     size = Hardware.megabytes(dataset_bytes)
 
     if storage is not None:
-        reasons.append(f"dataset {storage}: given")
+        where = {"gpu": "on the GPU", "ram": "in RAM", "file": "in its file"}
+        reasons.append(f"dataset {where[storage]}: already there")
     elif (
         gpu
         and hardware.gpu_free is not None
