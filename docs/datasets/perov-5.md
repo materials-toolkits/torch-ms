@@ -3,16 +3,29 @@
 Perovskites with 5 atoms per cell, as released with CDVAE. The original data comes from
 Castelli et al. (2012).
 
-| Split | Structures |
+| Part, `split` | Structures |
 |---|---|
-| `train` | 11,356 |
-| `val` | 3,787 |
-| `test` | 3,785 |
+| `train`, 0 | 11,356 |
+| `val`, 1 | 3,787 |
+| `test`, 2 | 3,785 |
 | total | 18,928 |
 
 ```{.python notest}
-dataset = load_dataset("perov-5", "train")
+from torchms.data import auto_loader, load_dataset
+from torchms.data.loader import Output, StandardSplit
+
+# the published split, selected from the name: every structure is in one file
+split = StandardSplit(Output("train"), Output("val"), Output("test"))
+outputs = load_dataset("perov-5", select=split)
+train = auto_loader(outputs["train"], batch_size=128, shuffle=True)
+val = auto_loader(outputs["val"], batch_size=512)
+test = auto_loader(outputs["test"], batch_size=512)
 ```
+
+The dataset is one file: each structure has the property `split`, the part its source put it
+in, 0 for `train`, 1 for `val` and 2 for `test`. `StandardSplit` gives the parts back, see
+[Published files](../guide/datasets.md#published-files). The files of the parts,
+`train.hdf5`, `val.hdf5`, `test.hdf5`, stay in the repository.
 
 ## Labels
 
@@ -34,11 +47,7 @@ The source has two heats of formation (`heat_all`, `heat_ref`) and two gaps (`di
 
 **No filter is needed**: every structure has its two labels and 5 atoms.
 
-```{.python notest}
-from torchms.data import Filter, load_dataset
-
-dataset = load_dataset("perov-5", "train")                 # recommended: everything
-```
+The recommended filter is none: the published split as it is, see above.
 
 | Filter | Keeps, of `train` / `val` / `test` |
 |---|---|
@@ -49,7 +58,7 @@ dataset = load_dataset("perov-5", "train")                 # recommended: everyt
 Most perovskites of this dataset are metals with a positive heat of formation: the two filters
 above keep very little, and are there to study these structures, not to train on them.
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

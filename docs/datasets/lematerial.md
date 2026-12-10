@@ -4,7 +4,7 @@ The `compatible_pbe` subset of [LeMat-Bulk](https://huggingface.co/datasets/LeMa
 structures of Alexandria (4,628,422), OQMD (567,945) and the Materials Project (138,931)
 computed with the PBE functional.
 
-| | `all` | `unique` |
+| | every structure | `unique`, with `Unique` |
 |---|---|---|
 | Structures | 5,335,299 | 4,927,038 |
 | Atoms | 49,384,294 | 46,019,886 |
@@ -14,12 +14,20 @@ computed with the PBE functional.
 Structures have 1 to 444 atoms (median 6).
 
 ```{.python notest}
-dataset = load_dataset("lematerial", "unique")
+from torchms.data import auto_loader, load_dataset
+from torchms.data.loader import Output, Unique
+
+# one structure per fingerprint: 4,927,038 of 5,335,299
+pipeline = Unique(Output("unique"))
+outputs = load_dataset("lematerial", select=pipeline)
+loader = auto_loader(outputs["unique"], batch_size=128)
 ```
 
-`unique` keeps, among the structures with the same `entalpic_fingerprint`, the one with the
-lowest energy per atom. The 46 structures without fingerprint are kept. 408,261 structures are
-removed.
+The dataset is one file: each structure has the property `unique`, 1 for the structure with
+the lowest energy per atom among the structures with the same `entalpic_fingerprint`, 0 for
+the others (408,261 structures). The 46 structures without fingerprint have 1. `Unique` keeps
+the first ones, see [Published files](../guide/datasets.md#published-files). The file of the
+source, `unique.hdf5`, stays in the repository: `Unique` gives its structures, in its order.
 
 ## Labels
 
@@ -29,7 +37,7 @@ removed.
 | `energy_above_hull` | `dft_hull` of LeMat-Bulk-DFT-Hull-All | eV/atom, see below |
 | `formation_energy_per_atom`, `band_gap` | – | `NaN` |
 
-34 structures of `all` (31 of `unique`) have no published energy above the hull; theirs was
+34 structures (31 with `Unique`) have no published energy above the hull; theirs was
 computed from the total energies of the dataset.
 
 ## Things to know
@@ -47,7 +55,8 @@ computed from the total energies of the dataset.
   +648 eV/atom), all from OQMD.
 - **One corrupt entry.** `oqmd-2969647` declares 8 sites and lists 13 atoms, with copper and
   magnesium at the same positions. It is kept; the energy estimator gives no value for it.
-- `all_index.parquet` and `unique_index.parquet` give the `immutable_id` of each row. One
+- `all_index.parquet` and `unique_index.parquet` give the `immutable_id` of each row of
+  `all.hdf5` and of the former `unique.hdf5`. One
   structure has no identifier.
 
 ## Other files of the repository
@@ -61,16 +70,19 @@ computed from the total energies of the dataset.
 
 ## Filters
 
-**Recommended**: remove the failed calculations, which have a positive total energy. Use it on
-`unique`, with one structure per fingerprint.
+**Recommended**: remove the failed calculations, which have a positive total energy, then keep
+one structure per fingerprint with `Unique`.
 
 ```{.python notest}
-from torchms.data import Filter, load_dataset
+from torchms.data import Filter, auto_loader, load_dataset
+from torchms.data.loader import Keep, Output, Unique
 
-dataset = load_dataset("lematerial/unique", filter=Filter(maximum={"total_energy": 0.0}))
+pipeline = Keep(Unique(Output("unique")), Filter(maximum={"total_energy": 0.0}))
+outputs = load_dataset("lematerial", select=pipeline)
+loader = auto_loader(outputs["unique"], batch_size=128)
 ```
 
-| Filter | Keeps, of `all` / `unique` |
+| Filter | Keeps, of every structure / with `Unique` |
 |---|---|
 | none | 5,335,299 / 4,927,038 |
 | `Filter(maximum={"total_energy": 0.0})`, **recommended** | 5,335,147 / 4,926,943 |
@@ -90,7 +102,7 @@ The corrupt entry `oqmd-2969647` has a negative energy and passes the recommende
 is 1.32 eV/atom above the hull: every filter on the energy above the hull of this table
 removes it.
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

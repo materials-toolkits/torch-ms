@@ -3,16 +3,29 @@
 Carbon structures with 6 to 24 atoms per cell, as released with CDVAE. The original data comes
 from the AIRSS carbon data of C. J. Pickard (2020).
 
-| Split | Structures |
+| Part, `split` | Structures |
 |---|---|
-| `train` | 6,091 |
-| `val` | 2,032 |
-| `test` | 2,030 |
+| `train`, 0 | 6,091 |
+| `val`, 1 | 2,032 |
+| `test`, 2 | 2,030 |
 | total | 10,153 |
 
 ```{.python notest}
-dataset = load_dataset("carbon-24", "train")
+from torchms.data import auto_loader, load_dataset
+from torchms.data.loader import Output, StandardSplit
+
+# the published split, selected from the name: every structure is in one file
+split = StandardSplit(Output("train"), Output("val"), Output("test"))
+outputs = load_dataset("carbon-24", select=split)
+train = auto_loader(outputs["train"], batch_size=128, shuffle=True)
+val = auto_loader(outputs["val"], batch_size=512)
+test = auto_loader(outputs["test"], batch_size=512)
 ```
+
+The dataset is one file: each structure has the property `split`, the part its source put it
+in, 0 for `train`, 1 for `val` and 2 for `test`. `StandardSplit` gives the parts back, see
+[Published files](../guide/datasets.md#published-files). The files of the parts,
+`train.hdf5`, `val.hdf5`, `test.hdf5`, stay in the repository.
 
 ## Labels
 
@@ -33,16 +46,12 @@ about 1e-5 eV/atom.
 
 **No filter is needed**: every structure has its total energy, 6 to 24 atoms, and only carbon.
 
-```{.python notest}
-from torchms.data import load_dataset
-
-dataset = load_dataset("carbon-24", "train")               # recommended: everything
-```
+The recommended filter is none: the published split as it is, see above.
 
 A filter on the number of atoms, `Filter(max_atoms=12)` for instance, is the only one which
 selects something here: the three other labels are `NaN` for every structure.
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

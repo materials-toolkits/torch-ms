@@ -13,7 +13,9 @@ crystals**: `pbc` is `False` and `x` holds positions in Å, see
 | Flagged `uncharacterized` | 3,054 |
 
 ```{.python notest}
-dataset = load_dataset("qm9")
+from torchms.data import auto_loader
+
+loader = auto_loader("qm9", batch_size=128, shuffle=True)
 ```
 
 ## Labels
@@ -49,10 +51,10 @@ the unit of the source.
   0.01 meV.
 - **Nothing is filtered.** The 3,054 molecules whose geometry failed the consistency check of
   the source are kept, with `uncharacterized` set to 1. Most papers remove them:
-  `load_dataset("qm9", filter=Filter(equal={"uncharacterized": 0}))` keeps the 130,831
-  others.
-- **No split.** The source has none; papers draw their own, as
-  `random_split(dataset, [0.8, 0.1, 0.1], seed=0)`.
+  `Keep(child, Filter(equal={"uncharacterized": 0}))` keeps the 130,831 others, see
+  [Filters](#filters).
+- **No split.** The source has none; papers draw their own, as a `Split` of 0.8 / 0.1 / 0.1,
+  see [Splitting](../guide/datasets.md#splitting-split).
 - **`band_gap` of a molecule** is its HOMO-LUMO gap, which is not the band gap of a crystal:
   do not compare it with the one of the crystal datasets.
 - **Identifiers and SMILES** are not in the file. `all_index.parquet` gives for each row the
@@ -66,9 +68,12 @@ the unit of the source.
 as most papers do.
 
 ```{.python notest}
-from torchms.data import Filter, load_dataset
+from torchms.data import Filter, auto_loader, load_dataset
+from torchms.data.loader import Keep, Output
 
-dataset = load_dataset("qm9", filter=Filter(equal={"uncharacterized": 0}))
+pipeline = Keep(Output("characterized"), Filter(equal={"uncharacterized": 0}))
+outputs = load_dataset("qm9", select=pipeline)
+loader = auto_loader(outputs["characterized"], batch_size=128)
 ```
 
 | Filter | Keeps, of 133,885 |
@@ -78,7 +83,7 @@ dataset = load_dataset("qm9", filter=Filter(equal={"uncharacterized": 0}))
 
 Every molecule has every label: a filter on missing values removes nothing.
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

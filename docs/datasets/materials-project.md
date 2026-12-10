@@ -11,7 +11,9 @@ Every material of the `summary` collection of the Materials Project, database ve
 | Within 0.1 eV/atom of the hull | 216,917 |
 
 ```{.python notest}
-dataset = load_dataset("materials-project")
+from torchms.data import auto_loader
+
+loader = auto_loader("materials-project", batch_size=128, shuffle=True)
 ```
 
 ## Labels
@@ -44,9 +46,12 @@ missing for four of them.
 also drops the four structures without energy above the hull.
 
 ```{.python notest}
-from torchms.data import Filter, load_dataset
+from torchms.data import Filter, auto_loader, load_dataset
+from torchms.data.loader import Keep, Output
 
-dataset = load_dataset("materials-project", filter=Filter(max_energy_above_hull=0.1))
+pipeline = Keep(Output("stable"), Filter(max_energy_above_hull=0.1))
+outputs = load_dataset("materials-project", select=pipeline)
+loader = auto_loader(outputs["stable"], batch_size=128)
 ```
 
 | Filter | Keeps, of 271,325 |
@@ -61,7 +66,7 @@ dataset = load_dataset("materials-project", filter=Filter(max_energy_above_hull=
 No structure has a positive total energy: there is no failed calculation to remove, unlike in
 OQMD and LeMat-Bulk.
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

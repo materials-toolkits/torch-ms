@@ -2,20 +2,33 @@
 
 The public structures of the Computation-Ready Experimental MOF database (Chung et al., 2019),
 version 1.1.4: metal-organic frameworks **determined by experiment**, cleaned to be used in
-simulations. Their solvent is removed in two ways, which make the two splits:
+simulations. Their solvent is removed in two ways, the two variants of the dataset:
 
-| Split | Structures | Atoms | Atoms per structure |
+| Variant, `variant` | Structures | Atoms | Atoms per structure |
 |---|---|---|---|
-| `asr`, all solvent removed | 12,020 | 3,926,702 | 10 to 10,560, median 192 |
-| `fsr`, free solvent removed | 7,061 | 2,388,025 | 10 to 10,560, median 204 |
+| `asr`, 0, all solvent removed | 12,020 | 3,926,702 | 10 to 10,560, median 192 |
+| `fsr`, 1, free solvent removed | 7,061 | 2,388,025 | 10 to 10,560, median 204 |
 
 In `fsr` the solvent bound to the metals is kept. Most structures of `fsr` are also in `asr`,
 with the same name up to its suffix.
 
 ```{.python notest}
-dataset = load_dataset("core-mof")        # asr
-dataset = load_dataset("core-mof/fsr")
+from torchms.data import load_dataset
+from torchms.data.loader import Branch, CoreMofVariant, Output
+
+# the file holds both variants, 19,081 structures: keep one
+variants = Branch(
+    CoreMofVariant(Output("asr"), "asr"), CoreMofVariant(Output("fsr"), "fsr")
+)
+outputs = load_dataset("core-mof", select=variants)
+outputs["asr"], outputs["fsr"]   # a dataset each
 ```
+
+!!! warning "A MOF is in the file once per variant"
+    The dataset is one file with both variants, `asr` then `fsr`: the property `variant` of
+    each structure is 0 or 1. Take one variant with `CoreMofVariant` before training, or most
+    MOFs are seen twice. See [Published files](../guide/datasets.md#published-files). The files
+    of the source, `asr.hdf5` and `fsr.hdf5`, stay in the repository.
 
 ## Labels
 
@@ -38,28 +51,34 @@ The properties are the geometric ones of the table of the source, computed with 
 - **Very large cells.** One structure in ten has more than 690 atoms, 559 of `asr` have more
   than 1,000, and the largest has 10,560. The radius graph lists the pairs of atoms of a
   structure: at 5 Å a cell of 2,000 atoms takes 0.5 GB on a GPU, one of 5,000 atoms 3.3 GB.
-  Load it with `filter=Filter(max_atoms=500)` or use batches of a few structures.
+  Keep the smaller ones with `Keep(child, Filter(max_atoms=500))` or use batches of a few
+  structures.
 - **Nothing is filtered.** The 1,877 structures of `asr` and the 1,053 of `fsr` that the
   source set apart as disordered are kept, with `disorder` set to 1.
-  `filter=Filter(equal={"disorder": 0})` keeps the others.
+  `Keep(child, Filter(equal={"disorder": 0}))` keeps the others.
 - **Experimental structures are not relaxed**, and hydrogens can be missing.
 - **Atoms are in the order of the files.** 8 files of `asr` and 7 of `fsr` are not in P1:
   their symmetry operations were applied by pymatgen.
 - **Names** are not in the file. `asr_index.parquet` and `fsr_index.parquet` give for each
-  row the name of the structure in the source (a CSD refcode or the name of a file of
+  structure of a variant, in its order, the name of the structure in the source (a CSD refcode or the name of a file of
   supporting information, with a suffix), its metals and its DOI.
 - No structure with partial occupancy was found.
 - **Licence**: CC BY 4.0.
 
 ## Filters
 
-**Recommended**: without the structures the source set apart as disordered, and at most
-500 atoms.
+**Recommended**: one variant, without the structures the source set apart as disordered, and
+at most 500 atoms.
 
 ```{.python notest}
-from torchms.data import Filter, load_dataset
+from torchms.data import Filter, auto_loader, load_dataset
+from torchms.data.loader import CoreMofVariant, Keep, Output
 
-dataset = load_dataset("core-mof", filter=Filter(equal={"disorder": 0}, max_atoms=500))
+pipeline = CoreMofVariant(
+    Keep(Output("asr"), Filter(equal={"disorder": 0}, max_atoms=500)), "asr"
+)
+outputs = load_dataset("core-mof", select=pipeline)
+loader = auto_loader(outputs["asr"], batch_size=128)
 ```
 
 | Filter | Keeps, of `asr` / `fsr` |
@@ -74,7 +93,7 @@ dataset = load_dataset("core-mof", filter=Filter(equal={"disorder": 0}, max_atom
 The limit on the atoms is a matter of memory, not of quality: raise it if your GPU allows,
 see the cost of the graphs above.
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

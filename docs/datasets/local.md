@@ -8,6 +8,9 @@ datasets, which is then loaded by its path:
 loader = auto_loader("datasets/zinc20_3d/small.hdf5", batch_size=128)
 ```
 
+Your own CIF or VASP files are converted the same way, see
+[Your own structures](../guide/preprocessing.md).
+
 ## ZINC20, molecules in 3D
 
 ZINC20 (Irwin et al., 2020) gives 230 million purchasable molecules in 3D, ready to dock, with

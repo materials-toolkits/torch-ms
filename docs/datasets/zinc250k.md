@@ -17,7 +17,9 @@ holds positions in Å, see [Periodicity](../design/periodicity.md).
 | Elements | H, C, N, O, F, P, S, Cl, Br, I |
 
 ```{.python notest}
-dataset = load_dataset("zinc250k")
+from torchms.data import auto_loader
+
+loader = auto_loader("zinc250k", batch_size=128, shuffle=True)
 ```
 
 !!! note "ZINC and redistribution"
@@ -51,7 +53,8 @@ The four labels (`total_energy`, `band_gap`, ...) are `NaN`.
 - Two molecules are kept with `mmff_converged` at 0.
 - **Charged molecules** are in the source (protonated amines, for instance) and are kept.
 - **No bond is stored**, as for every dataset: graphs are built from the positions.
-- **No split.** Papers draw their own, as `random_split(dataset, [0.8, 0.1, 0.1], seed=0)`.
+- **No split.** Papers draw their own, as a `Split` of 0.8 / 0.1 / 0.1, see
+  [Splitting](../guide/datasets.md#splitting-split).
 - **Licence.** The table comes from the repository of the paper (Apache 2.0); the molecules
   come from ZINC: free to use, significant portions not to be redistributed without written
   permission.
@@ -63,9 +66,12 @@ The four labels (`total_energy`, `band_gap`, ...) are `NaN`.
 **Recommended**: the molecules whose relaxation converged, which is all of them but two.
 
 ```{.python notest}
-from torchms.data import Filter, load_dataset
+from torchms.data import Filter, auto_loader, load_dataset
+from torchms.data.loader import Keep, Output
 
-dataset = load_dataset("zinc250k", filter=Filter(equal={"mmff_converged": 1}))
+pipeline = Keep(Output("converged"), Filter(equal={"mmff_converged": 1}))
+outputs = load_dataset("zinc250k", select=pipeline)
+loader = auto_loader(outputs["converged"], batch_size=128)
 ```
 
 | Filter | Keeps, of 249,427 |
@@ -75,7 +81,7 @@ dataset = load_dataset("zinc250k", filter=Filter(equal={"mmff_converged": 1}))
 | `Filter(minimum={"qed": 0.5})`, the more drug-like | 228,905 |
 | `Filter(elements=(1, 6, 7, 8))`, the elements of QM9 without fluorine | 102,452 |
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

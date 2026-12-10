@@ -6,16 +6,29 @@ the year of their first publication: the time split of Baird et al.
 which made it a benchmark of the prediction of a structure. The models are trained on older
 crystals and tested on newer ones.
 
-| Split | Structures | Years |
+| Part, `split` | Structures | Years |
 |---|---|---|
-| `train` | 27,380 | 1913–1997 |
-| `val` | 5,000 | 1997–2004 |
-| `test` | 8,096 | 2004–2013 |
+| `train`, 0 | 27,380 | 1913–1997 |
+| `val`, 1 | 5,000 | 1997–2004 |
+| `test`, 2 | 8,096 | 2004–2013 |
 | total | 40,476 | |
 
 ```{.python notest}
-dataset = load_dataset("mpts-52", "train")
+from torchms.data import auto_loader, load_dataset
+from torchms.data.loader import Output, StandardSplit
+
+# the published split, selected from the name: every structure is in one file
+split = StandardSplit(Output("train"), Output("val"), Output("test"))
+outputs = load_dataset("mpts-52", select=split)
+train = auto_loader(outputs["train"], batch_size=128, shuffle=True)
+val = auto_loader(outputs["val"], batch_size=512)
+test = auto_loader(outputs["test"], batch_size=512)
 ```
+
+The dataset is one file: each structure has the property `split`, the part its source put it
+in, 0 for `train`, 1 for `val` and 2 for `test`. `StandardSplit` gives the parts back, see
+[Published files](../guide/datasets.md#published-files). The files of the parts,
+`train.hdf5`, `val.hdf5`, `test.hdf5`, stay in the repository.
 
 The weights `crystalflow-csp-mpts52` of [CrystalFlow](../models/crystalflow.md) and
 `diffcsp-pp-mpts52` of [DiffCSP++](../models/diffcsp_pp.md) were trained on it.
@@ -45,7 +58,7 @@ of the benchmark.
 | `Filter(max_atoms=20)`, the size of MP-20 | 17,594 / 2,282 / 3,518 |
 | `Filter(exclude_elements=(2, 10, 18, 36, 54, 86))`, without noble gases | 27,342 / 4,984 / 8,074 |
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 

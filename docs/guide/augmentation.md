@@ -15,10 +15,10 @@ cell, the basis of the lattice and the size of the cell are arbitrary choices.
 ## Random transforms
 
 A transform draws one element per structure of the batch and applies it. Transforms are chained
-with `Compose` and given to a dataset:
+with `Compose` and given to the loader of a training:
 
 ```{.python notest}
-from torchms.data import load_dataset
+from torchms.data import auto_loader, load_dataset
 from torchms.data.augmentation import (
     AtomPermutation,
     AtomTranslation,
@@ -38,8 +38,19 @@ augment = Compose(
     ]
 )
 
-dataset = load_dataset("mp-20", "train", transform=augment)
+# a new draw at each epoch, before the graphs
+loader = auto_loader("mp-20", batch_size=128, augment=augment, shuffle=True)
+
+# a few structures to look at
+dataset = load_dataset("mp-20").with_transform(augment)
+augmented = dataset[:8]
 ```
+
+`auto_loader` runs the augmentations then the `transform` building the graphs where it is
+fastest: on the batches where the dataset is held (the GPU or the RAM), in the workers when it
+is read from its file. See
+[Training: `auto_loader`](datasets.md#training-auto_loader). It refuses a dataset which has
+a transform, so the augmentations are given to it as `augment`.
 
 Each transform accepts a `generator` for reproducible draws, on the device of the structures.
 Without it the global random state of torch is used.

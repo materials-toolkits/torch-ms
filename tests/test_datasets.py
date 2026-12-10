@@ -16,70 +16,95 @@ from torchms.data.datasets import (
 
 
 def test_available_datasets():
-    assert available_datasets() == {
-        "alex-mp-20": ("train", "val"),
-        "carbon-24": ("train", "val", "test"),
-        "core-mof": ("asr", "fsr"),
-        "core-mof-2024": ("asr", "fsr", "ion", "ncr"),
-        "lematerial": ("all", "unique"),
-        "materials-project": ("all",),
-        "mp-20": ("train", "val", "test"),
-        "mpts-52": ("train", "val", "test"),
-        "oqmd": ("all", "unique"),
-        "perov-5": ("train", "val", "test"),
-        "qm9": ("all",),
-        "qmof": ("all",),
-        "zinc250k": ("all",),
-    }
+    assert available_datasets() == [
+        "alex-mp-20",
+        "carbon-24",
+        "core-mof",
+        "core-mof-2024",
+        "lematerial",
+        "materials-project",
+        "mp-20",
+        "mpts-52",
+        "oqmd",
+        "perov-5",
+        "qm9",
+        "qmof",
+        "zinc250k",
+    ]
     assert set(DATASETS) == set(available_datasets())
 
 
 @pytest.mark.parametrize(
-    "name,split,expected",
+    "name,expected",
     [
-        ("mp-20", None, ("materials-toolkits/mp-20", "train.hdf5")),
-        ("mp-20", "test", ("materials-toolkits/mp-20", "test.hdf5")),
-        ("mp-20/val", None, ("materials-toolkits/mp-20", "val.hdf5")),
-        ("MP_20", "val", ("materials-toolkits/mp-20", "val.hdf5")),
-        ("perov_5/test", None, ("materials-toolkits/perov-5", "test.hdf5")),
-        ("carbon-24", "train", ("materials-toolkits/carbon-24", "train.hdf5")),
-        (
-            "materials-project",
-            None,
-            ("materials-toolkits/materials-project", "all.hdf5"),
-        ),
-        ("oqmd", None, ("materials-toolkits/oqmd", "all.hdf5")),
-        ("oqmd/unique", None, ("materials-toolkits/oqmd", "unique.hdf5")),
-        ("lematerial", "unique", ("materials-toolkits/lematerial", "unique.hdf5")),
-        ("qm9", None, ("materials-toolkits/qm9", "all.hdf5")),
-        ("QMOF/all", None, ("materials-toolkits/qmof", "all.hdf5")),
-        ("core_mof", None, ("materials-toolkits/core-mof", "asr.hdf5")),
-        ("core-mof/fsr", None, ("materials-toolkits/core-mof", "fsr.hdf5")),
-        ("zinc250k", None, ("materials-toolkits/zinc250k", "all.hdf5")),
-        ("core-mof-2024/ncr", None, ("materials-toolkits/core-mof-2024", "ncr.hdf5")),
+        ("mp-20", "materials-toolkits/mp-20"),
+        ("MP_20", "materials-toolkits/mp-20"),
+        ("mp-20/all", "materials-toolkits/mp-20"),
+        ("perov_5", "materials-toolkits/perov-5"),
+        ("materials-project", "materials-toolkits/materials-project"),
+        ("oqmd", "materials-toolkits/oqmd"),
+        ("QMOF", "materials-toolkits/qmof"),
+        ("core_mof", "materials-toolkits/core-mof"),
+        ("core-mof-2024", "materials-toolkits/core-mof-2024"),
     ],
 )
-def test_resolve(name, split, expected):
-    assert resolve(name, split) == expected
+def test_resolve(name, expected):
+    assert resolve(name) == (expected, "all.hdf5")
+
+
+@pytest.mark.parametrize(
+    "name,pipeline",
+    [
+        (
+            "mp-20/train",
+            'StandardSplit(Output("train"), Output("val"), Output("test"))',
+        ),
+        ("alex-mp-20/val", 'StandardSplit(Output("train"), Output("val"))'),
+        ("lematerial/unique", 'Unique(Output("unique"))'),
+        ("oqmd/unique", 'Unique(Output("unique"))'),
+        ("core-mof/fsr", 'CoreMofVariant(Output("fsr"), "fsr")'),
+        ("core-mof-2024/ncr", 'CoreMofVariant(Output("ncr"), "ncr")'),
+    ],
+)
+def test_a_published_file_writes_its_pipeline(name, pipeline):
+    key = name.partition("/")[0]
+    with pytest.raises(KeyError) as raised:
+        resolve(name)
+
+    file = name.partition("/")[2]
+    assert f'load_dataset("{key}", select={pipeline})["{file}"]' in str(raised.value)
+
+
+def test_the_pipelines_of_the_registry_run():
+    # pylint: disable=import-outside-toplevel
+    import torchms.data as data
+    import torchms.data.loader as selection
+
+    names = {**vars(data), **vars(selection)}
+    for alias in DATASETS.values():
+        # what gives the files back with its files, or neither
+        assert (len(alias.files) > 0) == (alias.given_by != "")
+        if alias.given_by == "CoreMofVariant":
+            assert set(alias.files) <= set(selection.CoreMofVariant.VARIANTS)
+        for file in alias.files:
+            # the pipeline written in the error is one which can be built
+            node = eval(alias.pipeline(file), names)  # pylint: disable=eval-used
+            assert file in node.routes()
+
+    assert DATASETS["mp-20"].files == ("train", "val", "test")
+    assert DATASETS["alex-mp-20"].files == ("train", "val")
 
 
 def test_resolve_errors():
     with pytest.raises(KeyError, match="unknown dataset"):
         resolve("mp-21")
-    with pytest.raises(KeyError, match="unknown split"):
-        resolve("mp-20", "all")
-    with pytest.raises(KeyError, match="unknown split"):
-        resolve("oqmd/train")
-    with pytest.raises(ValueError, match="twice"):
-        resolve("mp-20/train", "test")
+    with pytest.raises(KeyError, match='it has no "unique"'):
+        resolve("mp-20/unique")
 
 
 def test_dataset_url():
-    assert dataset_url("mp-20", "test") == (
-        "https://huggingface.co/datasets/materials-toolkits/mp-20/resolve/main/test.hdf5"
-    )
-    assert dataset_url("lematerial/unique") == (
-        "https://huggingface.co/datasets/materials-toolkits/lematerial/resolve/main/unique.hdf5"
+    assert dataset_url("mp-20") == (
+        "https://huggingface.co/datasets/materials-toolkits/mp-20/resolve/main/all.hdf5"
     )
     assert dataset_url("oqmd", revision="abc123").endswith(
         "/oqmd/resolve/abc123/all.hdf5"
@@ -99,17 +124,16 @@ def test_load_dataset(tmp_path, monkeypatch):
     fake_hub.hf_hub_download = hf_hub_download
     monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hub)
 
-    dataset = load_dataset("mp-20", "test")
+    dataset = load_dataset("mp-20")
     assert isinstance(dataset, HDF5Dataset) and len(dataset) == 1
 
-    def double(structures):
-        structures.z = structures.z * 2
-        return structures
+    other = load_dataset("oqmd", revision="abc123")
+    assert other.transform is None and len(other) == 1
 
-    transformed = load_dataset("oqmd/unique", transform=double, revision="abc123")
-    assert transformed[0].z.tolist() == [12] * 8
+    with pytest.raises(TypeError):
+        load_dataset("oqmd", transform=lambda structures: structures)
 
     assert calls == [
-        ("materials-toolkits/mp-20", "test.hdf5", "dataset", {}),
-        ("materials-toolkits/oqmd", "unique.hdf5", "dataset", {"revision": "abc123"}),
+        ("materials-toolkits/mp-20", "all.hdf5", "dataset", {}),
+        ("materials-toolkits/oqmd", "all.hdf5", "dataset", {"revision": "abc123"}),
     ]

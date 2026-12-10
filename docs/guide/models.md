@@ -19,13 +19,16 @@ To know how far a structure is from the convex hull, use the
 ## A supervised model
 
 ```{.python notest}
-from torchms.data import load_dataset
+from torchms.data import auto_loader
 from torchms.models import M3GNet
 
-dataset = load_dataset("mp-20", "test", transform=M3GNet.transform())
 model = M3GNet.from_pretrained(device="cuda")
+loader = auto_loader(
+    "mp-20", batch_size=128, transform=M3GNet.transform(), device="cuda"
+)
 
-energy = model(dataset[:32].to("cuda"))     # (32,), total energy in eV
+for structures in loader:                  # on the GPU, with the graph built there
+    energy = model(structures)             # (128,), total energy in eV
 ```
 
 `from_pretrained` downloads the weights on the first call, to `~/.cache/torchms`
@@ -86,8 +89,9 @@ once per structure, or on the GPU for a whole batch, as you choose.
 ```{.python notest}
 transform = M3GNet.transform()
 
-dataset = load_dataset("mp-20", "test", transform=transform)   # when a structure is loaded
-structures = transform(structures)                             # or on a batch
+loader = auto_loader("mp-20", batch_size=128, transform=transform)  # by large batches
+dataset = load_dataset("mp-20").with_transform(transform)  # or when a structure is loaded
+structures = transform(structures)                     # or on a batch
 ```
 
 A model refuses structures without what it reads, and names the transform to apply. The
@@ -248,7 +252,7 @@ from torchms.models.layers import (
     line_graph_network,
 )
 
-structures = load_dataset("mp-20", "train")[:32]
+structures = load_dataset("mp-20")[:32]
 
 model = LineGraphNetwork(line_graph_network.Config(order=2, radius=(5.0, 3.5)))
 energy = model(model.transform()(structures))      # (32,)

@@ -6,6 +6,7 @@ import pytest
 import torch
 
 from helpers.structures import tilted
+from torchms.cache import cache_directory
 from torchms.data import HDF5Dataset, Structures
 from torchms.models import OrbV3
 from torchms.models.estimator import EnergyEstimator
@@ -21,14 +22,14 @@ def test_checkpoint_path(tmp_path, monkeypatch):
     assert path == tmp_path / "orb" / "orb-v3-conservative-inf-omat-20250404.ckpt"
 
     monkeypatch.setenv("TORCHMS_CACHE", str(tmp_path / "cache"))
-    assert weights.cache_directory() == tmp_path / "cache"
+    assert cache_directory() == tmp_path / "cache"
     assert weights.checkpoint_paths("orb", "orb-v3-conservative-inf-mpa")[0].parent == (
         tmp_path / "cache" / "orb"
     )
 
     monkeypatch.delenv("TORCHMS_CACHE")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
-    assert weights.cache_directory() == tmp_path / "xdg" / "torchms"
+    assert cache_directory() == tmp_path / "xdg" / "torchms"
 
     with pytest.raises(KeyError, match="unknown model"):
         weights.checkpoint_paths("orb", "orb-v9")[0]

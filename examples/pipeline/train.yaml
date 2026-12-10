@@ -1,0 +1,34 @@
+# The data of a training: an HDF5 file, selected by its pipeline, and two
+# loaders. Read by DataConfig.load("train.yaml"), written by config.save.
+datasets:
+  data:
+    source: my_structures.hdf5
+    # at most 64 atoms, then split at random
+    select:
+      torchms.data.loader.Keep:
+        condition:
+          torchms.data.Filter:
+            max_atoms: 64
+        child:
+          torchms.data.loader.Split:
+            ratios: [0.8, 0.1, 0.1]
+            seed: 0
+            nodes: [train, val, test]
+loaders:
+  train:
+    batch_size: 128
+    shuffle: true
+    datasets:
+      - {dataset: data, output: train}
+    # dataclasses with their settings, applied in order
+    augment:
+      - torchms.data.augmentation.LatticeRotation: {}
+      - torchms.data.augmentation.AtomPermutation: {}
+    transform:
+      torchms.graph.transforms.AddRadiusGraph: {radius: 5.0}
+  val:
+    batch_size: 512
+    datasets:
+      - {dataset: data, output: val}
+    transform:
+      torchms.graph.transforms.AddRadiusGraph: {radius: 5.0}

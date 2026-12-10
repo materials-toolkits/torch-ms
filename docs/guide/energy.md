@@ -27,11 +27,11 @@ estimator = EnergyEstimator.from_lematerial(model)
 print(estimator.hull_source)
 
 # a dataset: total energy in eV and energy above the hull in eV/atom
-energy, above = estimator.predict_energy_above_hull(load_dataset("mp-20", "test"))
+energy, above = estimator.predict_energy_above_hull(load_dataset("mp-20"))
 
 # the same for a batch of Structures, on any device: it is estimated in
 # batches of max_atoms atoms copied to the device of the model
-energy, above = estimator.predict_energy_above_hull(load_dataset("mp-20", "test")[:32])
+energy, above = estimator.predict_energy_above_hull(load_dataset("mp-20")[:32])
 
 # a batch of Structures on the device of the model
 above = estimator.energy_above_hull(structures)
@@ -88,7 +88,7 @@ above = energy_above_reference(hull, z, num_atoms, total_energy)
 structure: numpy arrays, as stored in the datasets.
 
 ```{.python notest}
-dataset = load_dataset("oqmd", "unique")
+dataset = load_dataset("oqmd")
 z, num_atoms = dataset.dataset("z")[:], dataset.dataset("num_atoms")[:]
 total_energy = dataset.dataset("total_energy")[:]
 ```

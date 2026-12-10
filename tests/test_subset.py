@@ -1,8 +1,7 @@
-"""Subsets, filters and splits of datasets."""
+"""Subsets of datasets, the parts a Keep gives, and a split of what it kept."""
 
 import dataclasses
 
-import numpy as np
 import pytest
 import torch
 from torch.utils.data import DataLoader
@@ -13,12 +12,11 @@ from torchms.data import (
     InMemoryDataset,
     Structures,
     auto_loader,
-    load_split,
-    random_split,
-    save_split,
-    split_indices,
+    load_dataset,
 )
-from torchms.data.auto import dataset_size
+from torchms.data import hdf5 as hdf5_module
+from torchms.data.loader.config import dataset_size
+from torchms.data.loader import Keep, Output, Split
 
 N = 40
 
@@ -109,6 +107,18 @@ class TestSubset:
         assert_same(hdf5[index], expected)
         assert_same(hdf5.subset(index)[:], expected)
 
+    def test_rows_read_by_windows(self, hdf5, structures, monkeypatch):
+        """Windows of 8 rows, each read as a block, whole or row by row."""
+        monkeypatch.setattr(hdf5_module, "READ_WINDOW", 8)
+        monkeypatch.setattr(hdf5_module, "DENSE_BLOCK", 2)
+        # by window: 0, 2, 3 a block with gaps; 8 to 11 whole; 20 and 27 far
+        # apart, row by row; 39 alone. In any order, 20 twice.
+        index = [9, 8, 10, 11, 20, 27, 0, 2, 39, 20, 3]
+        expected = structures.select(torch.tensor(index, dtype=torch.int64))
+
+        assert numbers(hdf5[index]) == index
+        assert_same(hdf5[index], expected)
+
     def test_invalid_indices(self, hdf5):
         with pytest.raises(IndexError):
             hdf5.subset([N])
@@ -161,67 +171,22 @@ class TestSubset:
         assert len(loader) == 3 and sorted(seen) == index
 
 
-class TestFilter:
-    def test_filter_of_a_dataset(self, dataset, structures):
-        condition = Filter(max_atoms=4, periodic=True)
-        kept = dataset.filter(condition)
-
-        expected = condition(structures).nonzero().squeeze(1).tolist()
-        assert 0 < len(expected) < N
-        assert numbers(kept[:]) == expected
-        assert (kept[:].num_atoms <= 4).all() and kept[:].pbc.all()
-
-    def test_filter_by_chunks(self, hdf5, structures):
-        condition = Filter(equal={"odd": 1})
-
-        assert numbers(hdf5.filter(condition, chunk_size=7)[:]) == list(range(1, N, 2))
-
-    def test_any_function(self, dataset):
-        kept = dataset.filter(lambda structures: structures.properties["number"] < 3)
-
-        assert numbers(kept[:]) == [0, 1, 2]
-
-    def test_filter_of_a_filter(self, dataset):
-        kept = dataset.filter(Filter(equal={"odd": 0})).filter(
-            Filter(minimum={"number": 30})
-        )
-
-        assert numbers(kept[:]) == [30, 32, 34, 36, 38]
-
-    def test_the_filter_does_not_see_the_transform(self, dataset):
-        def transform(structures):
-            return dataclasses.replace(
-                structures, properties={"number": -structures.properties["number"]}
-            )
-
-        kept = dataset.with_transform(transform).filter(Filter(minimum={"number": 38}))
-
-        assert kept[:].properties["number"].tolist() == [-38.0, -39.0]
-
-    def test_auto_loader(self, hdf5):
-        loader = auto_loader(
-            hdf5.hdf5_file,
-            batch_size=4,
-            filter=Filter(known=("total_energy",)),
-            device="cpu",
-        )
+class TestOutput:
+    def test_auto_loader_of_a_part(self, hdf5):
+        keep = Keep(Output("a"), Filter(known=("total_energy",)))
+        outputs = load_dataset(hdf5.hdf5_file, select=keep)
+        loader = auto_loader(outputs["a"], batch_size=4, device="cpu")
 
         assert sorted(n for batch in loader for n in numbers(batch)) == [
             n for n in range(N) if n != 5
         ]
 
-    def test_a_filter_per_source(self, hdf5):
-        loader = auto_loader(
-            [hdf5, hdf5],
-            batch_size=4,
-            filter=[Filter(maximum={"number": 2}), None],
-            device="cpu",
-        )
+    def test_a_part_and_a_file(self, hdf5):
+        keep = Keep(Output("a"), Filter(maximum={"number": 2}))
+        part = hdf5.select(keep, cache=False)["a"]
+        loader = auto_loader(part, hdf5.hdf5_file, batch_size=4, device="cpu")
 
         assert len(loader.dataset) == 3 + N
-
-        with pytest.raises(ValueError, match="one filter per source"):
-            auto_loader([hdf5, hdf5], batch_size=4, filter=[None], device="cpu")
 
 
 STORAGES = [
@@ -258,137 +223,68 @@ CONDITIONS = {
     "labels": Filter(maximum={"total_energy": -10.0}, known=("total_energy",)),
     "properties": Filter(equal={"odd": 1}, minimum={"number": 7}),
     "nothing kept": Filter(max_energy_above_hull=0.0),
-    "function": lambda structures: structures.lattice.det().abs() > 60.0,
-    "mask on the cpu": lambda structures: (structures.num_atoms > 3).cpu(),
-    # the answer depends on the batch the function is given
-    "depends on the batch": lambda structures: structures.num_atoms
-    > structures.num_atoms.float().mean(),
 }
 
 
+def kept(dataset, condition: Filter):
+    """The part of a dataset a Keep of the condition gives."""
+    keep = Keep(Output("kept"), condition)
+
+    return dataset.select(keep, cache=False)["kept"]
+
+
 class TestSameEverywhere:
-    """A filter keeps the same structures of a dataset wherever it is, and leaves it there."""
+    """A Keep keeps the same structures of a dataset wherever it is, and leaves it there."""
 
     @pytest.mark.parametrize("storage", STORAGES)
     @pytest.mark.parametrize("name", list(CONDITIONS))
-    def test_filter(self, hdf5, structures, storage, name):
+    def test_keep(self, hdf5, structures, storage, name):
         condition = CONDITIONS[name]
         dataset = stored(hdf5, storage)
 
-        kept = dataset.filter(condition, chunk_size=9)
+        part = kept(dataset, condition)
 
-        # the structures the filter of the file keeps
-        expected = numbers(hdf5.filter(condition, chunk_size=9)[:])
-        assert numbers(kept[:]) == expected
+        # the structures which pass the condition
+        expected = condition(structures).nonzero().squeeze(1).tolist()
+        assert numbers(part[:]) == expected
         assert 0 < len(expected) < N or name == "nothing kept"
         # where it was, and what it was
-        assert place(kept) == place(dataset)
-        assert kept[:].device() == dataset[:].device()
-        assert_same(kept[:].to("cpu"), hdf5.subset(expected)[:])
+        assert place(part) == place(dataset)
+        assert part[:].device() == dataset[:].device()
+        assert_same(part[:].to("cpu"), hdf5.subset(expected)[:])
 
     @pytest.mark.parametrize("storage", STORAGES)
     def test_subset_and_split(self, hdf5, storage):
         dataset = stored(hdf5, storage)
 
         subset = dataset.subset([5, 1, 30])
-        parts = random_split(dataset.filter(Filter(periodic=True)), [0.6, 0.4], seed=1)
-        expected = random_split(hdf5.filter(Filter(periodic=True)), [0.6, 0.4], seed=1)
-
         assert place(subset) == place(dataset) and numbers(subset[:]) == [5, 1, 30]
-        for part, same in zip(parts, expected):
+
+        # a split of what a Keep kept: indices of the part
+        crystals = kept(dataset, Filter(periodic=True))
+        expected = kept(hdf5, Filter(periodic=True))
+        split = Split(Output("a"), Output("b"), ratios=(0.6, 0.4), seed=1)
+        selections = split.selections(expected, cache=False)
+
+        for name in selections.names():
+            part = crystals.subset(selections[name])
             assert place(part) == place(dataset)
-            assert numbers(part[:]) == numbers(same[:])
+            assert numbers(part[:]) == numbers(expected.subset(selections[name])[:])
 
     @pytest.mark.parametrize("storage", STORAGES)
     def test_auto_loader(self, hdf5, storage):
-        """The loader gives the structures the filter keeps, on the device asked."""
+        """The loader gives the structures a Keep kept, on the device asked."""
         dataset = stored(hdf5, storage)
         device = "cuda" if storage == "cuda" else "cpu"
         condition = Filter(equal={"odd": 0}, max_atoms=5)
 
-        loader = auto_loader(dataset, batch_size=4, filter=condition, device=device)
+        part = kept(dataset, condition)
+        loader = auto_loader(part, batch_size=4, device=device)
         batches = list(loader)
 
         assert sorted(n for batch in batches for n in numbers(batch)) == numbers(
-            hdf5.filter(condition)[:]
+            kept(hdf5, condition)[:]
         )
         assert all(batch.device().type == device for batch in batches)
         # the dataset given is not moved by the loader either
         assert place(dataset) == place(stored(hdf5, storage))
-
-
-class TestSplit:
-    @pytest.mark.parametrize(
-        "fractions", [[0.8, 0.1, 0.1], [0.5, 0.5], [1.0], [0.3] * 3 + [0.1]]
-    )
-    @pytest.mark.parametrize("n", [1, 10, 37, 1000])
-    def test_every_structure_in_one_part(self, n, fractions):
-        parts = split_indices(n, fractions, seed=3)
-
-        assert len(parts) == len(fractions)
-        assert torch.cat(parts).sort().values.tolist() == list(range(n))
-        for part, fraction in zip(parts, fractions):
-            assert abs(len(part) - fraction * n) <= 1
-            assert (part[1:] > part[:-1]).all()
-
-    def test_seed(self):
-        first = split_indices(100, [0.5, 0.5], seed=1)
-        again = split_indices(100, [0.5, 0.5], seed=1)
-        other = split_indices(100, [0.5, 0.5], seed=2)
-
-        assert torch.equal(first[0], again[0])
-        assert not torch.equal(first[0], other[0])
-        # drawn at random, not the first half
-        assert first[0].tolist() != list(range(50))
-
-    @pytest.mark.parametrize(
-        "fractions", [[], [0.5, 0.4], [0.7, 0.7], [1.5, -0.5], [1.0, 0.0]]
-    )
-    def test_invalid_fractions(self, fractions):
-        with pytest.raises(ValueError, match="fractions"):
-            split_indices(10, fractions)
-
-    def test_random_split(self, dataset):
-        train, val, test = random_split(dataset, [0.7, 0.2, 0.1], seed=0)
-
-        assert [len(train), len(val), len(test)] == [28, 8, 4]
-        assert type(train) is type(dataset)
-        seen = numbers(train[:]) + numbers(val[:]) + numbers(test[:])
-        assert sorted(seen) == list(range(N))
-
-        again = random_split(dataset, [0.7, 0.2, 0.1], seed=0)
-        assert numbers(again[1][:]) == numbers(val[:])
-
-    def test_split_of_what_a_filter_kept(self, dataset):
-        molecules = dataset.filter(Filter(periodic=False))
-        train, test = random_split(molecules, [0.5, 0.5])
-
-        assert len(train) + len(test) == len(molecules) == 14
-        assert not train[:].pbc.any() and not test[:].pbc.any()
-
-    def test_save_and_load(self, tmp_path, dataset):
-        train, test = split_indices(len(dataset), [0.75, 0.25], seed=4)
-        file = tmp_path / "split.npz"
-        save_split(file, {"train": train, "test": test}, dataset)
-
-        parts = load_split(file, dataset)
-
-        assert list(parts) == ["train", "test"]
-        assert torch.equal(parts["train"], train) and torch.equal(parts["test"], test)
-        assert parts["train"].dtype == torch.int64
-        assert numbers(dataset.subset(parts["test"])[:]) == test.tolist()
-        # readable without torchms
-        assert np.load(file)["test"].tolist() == test.tolist()
-
-    def test_split_of_another_dataset(self, tmp_path, dataset):
-        file = tmp_path / "split.npz"
-        save_split(file, {"train": [0, 1], "test": [2]}, 3)
-
-        assert load_split(file)["test"].tolist() == [2]
-        with pytest.raises(ValueError, match="3 structures, not 40"):
-            load_split(file, dataset)
-
-        # saved without the size of its dataset: the indices are checked
-        save_split(file, {"train": [0, 50]})
-        with pytest.raises(ValueError, match="indices"):
-            load_split(file, dataset)

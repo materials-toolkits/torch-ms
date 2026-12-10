@@ -1,8 +1,11 @@
 """Loader configured for the hardware at hand."""
 
+import resource
+import subprocess
 import sys
+import textwrap
 import types
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import pytest
 import torch
@@ -12,12 +15,15 @@ from torchms.data import (
     InMemoryDataset,
     LoaderConfig,
     Structures,
-    auto_config,
     auto_loader,
     detect_hardware,
+    load_dataset,
 )
-from torchms.data import auto
-from torchms.data.auto import Hardware, batch_candidates, probe_batch_size
+from torchms.data.loader import Keep, Output
+from torchms.data.loader import config as loader_config
+from torchms.data.loader import hardware
+from torchms.data.loader.config import auto_config, batch_candidates, probe_batch_size
+from torchms.data.loader.hardware import Hardware
 from torchms.data.augmentation import LatticeRotation
 from torchms.graph.transforms import AddRadiusGraph, AddTriplets
 
@@ -81,7 +87,6 @@ class TestRules:
         assert config.num_workers == 0
         assert config.graphs_on == "device"
         assert config.loader_batch_size == 8192
-        assert config.batch_size == 128
 
     def test_small_gpu_builds_on_smaller_batches(self):
         config = auto_config(27136, 10 * MB, 128, gpu(8))
@@ -125,7 +130,7 @@ class TestRules:
         assert config.storage == "ram"
         assert config.graphs_on == "workers"
         assert config.num_workers == 7
-        assert config.loader_batch_size == config.batch_size == 128
+        assert config.loader_batch_size == 128
 
     def test_without_gpu_and_one_core(self):
         config = auto_config(27136, 10 * MB, 128, no_gpu(cpus=1))
@@ -154,7 +159,7 @@ class TestRules:
 
             assert len(config.reasons) >= 2
             text = str(config)
-            assert f"batches of {config.batch_size}" in text
+            assert f"by batches of {config.loader_batch_size}" in text
             assert all(reason in text for reason in config.reasons)
 
     def test_candidates(self):
@@ -181,7 +186,7 @@ class TestHardware:
         assert 0 < hardware.gpu_free <= hardware.gpu_total
 
     def test_cores_of_the_job(self, monkeypatch):
-        monkeypatch.setattr(auto.os, "sched_getaffinity", lambda pid: {0, 1, 2})
+        monkeypatch.setattr(hardware.os, "sched_getaffinity", lambda pid: {0, 1, 2})
 
         assert detect_hardware("cpu").cpus == 3
 
@@ -190,14 +195,14 @@ class TestHardware:
         path = tmp_path / "meminfo"
         if meminfo is not None:
             path.write_text(f"MemTotal: 99 kB\nMemAvailable:   {meminfo} kB\n")
-        monkeypatch.setattr(auto, "MEMINFO", path)
+        monkeypatch.setattr(hardware, "MEMINFO", path)
 
         root = tmp_path / "cgroup"
         job = root / "slurm" / "job_1"
         job.mkdir(parents=True)
         (tmp_path / "proc").write_text("0::/slurm/job_1\n")
-        monkeypatch.setattr(auto, "PROC_CGROUP", tmp_path / "proc")
-        monkeypatch.setattr(auto, "CGROUP_ROOT", root)
+        monkeypatch.setattr(hardware, "PROC_CGROUP", tmp_path / "proc")
+        monkeypatch.setattr(hardware, "CGROUP_ROOT", root)
         monkeypatch.delenv("SLURM_MEM_PER_NODE", raising=False)
 
         for directory in (root, job.parent, job):
@@ -213,19 +218,19 @@ class TestHardware:
     def test_ram_of_the_machine(self, tmp_path, monkeypatch):
         self.files(tmp_path, monkeypatch, meminfo=1000)
 
-        assert auto.available_ram() == 1000 * 1024
+        assert hardware.available_ram() == 1000 * 1024
 
     def test_ram_of_the_job(self, tmp_path, monkeypatch):
         self.files(tmp_path, monkeypatch, meminfo=10**8, limit=64 * GB, usage=4 * GB)
 
-        assert auto.available_ram() == 60 * GB
+        assert hardware.available_ram() == 60 * GB
 
     def test_limit_of_a_cgroup_above(self, tmp_path, monkeypatch):
         root = self.files(tmp_path, monkeypatch, meminfo=10**8)
         (root / "slurm" / "memory.max").write_text(f"{8 * GB}\n")
         (root / "slurm" / "memory.current").write_text(f"{GB}\n")
 
-        assert auto.available_ram() == 7 * GB
+        assert hardware.available_ram() == 7 * GB
 
     def test_cgroups_of_the_first_version(self, tmp_path, monkeypatch):
         root = self.files(tmp_path, monkeypatch, meminfo=10**8)
@@ -235,28 +240,164 @@ class TestHardware:
         (job / "memory.limit_in_bytes").write_text(f"{16 * GB}\n")
         (job / "memory.usage_in_bytes").write_text(f"{GB}\n")
 
-        assert auto.available_ram() == 15 * GB
+        assert hardware.available_ram() == 15 * GB
 
     def test_memory_asked_to_slurm(self, tmp_path, monkeypatch):
         self.files(tmp_path, monkeypatch, meminfo=10**8)
         monkeypatch.setenv("SLURM_MEM_PER_NODE", "8192")
 
-        assert auto.available_ram() == 8 * GB
+        assert hardware.available_ram() == 8 * GB
 
     def test_job_without_limit(self, tmp_path, monkeypatch):
         self.files(tmp_path, monkeypatch, meminfo=1000)
 
-        assert auto.available_ram() == 1000 * 1024
+        assert hardware.available_ram() == 1000 * 1024
 
     def test_unknown_ram(self, tmp_path, monkeypatch):
         self.files(tmp_path, monkeypatch)
-        monkeypatch.setattr(auto, "PROC_CGROUP", tmp_path / "missing")
+        monkeypatch.setattr(hardware, "PROC_CGROUP", tmp_path / "missing")
 
-        assert auto.available_ram() is None
+        assert hardware.available_ram() is None
         assert detect_hardware("cpu").ram_available is None
 
 
-class TestSource:
+class FakeLimits:
+    """The resource module of a made-up process: its limits of open files."""
+
+    RLIMIT_NOFILE = resource.RLIMIT_NOFILE
+    RLIM_INFINITY = resource.RLIM_INFINITY
+
+    def __init__(self, soft: int, hard: int):
+        self.limits = (soft, hard)
+        self.set = 0
+
+    def getrlimit(self, kind):
+        assert kind == self.RLIMIT_NOFILE
+        return self.limits
+
+    def setrlimit(self, kind, limits):
+        assert kind == self.RLIMIT_NOFILE
+        self.limits = limits
+        self.set += 1
+
+
+class TestOpenFiles:
+    """Hardware.allow_open_files: enough open files for the workers of a DataLoader.
+
+    Why it exists: a worker of a DataLoader sends each tensor of a batch to the
+    training process as a file descriptor, open until the batch is used. A
+    batch with its graphs has dozens of tensors, and several batches are on
+    their way: under the soft limit of open files of a shell, often 1024 and
+    lower, the loader fails with "RuntimeError: received 0 items of ancdata".
+    auto_loader and Node.selections raise the soft limit before they start
+    workers; the limit is raised, never lowered, and never above the hard one.
+    """
+
+    def limits(self, monkeypatch, soft: int, hard: int) -> FakeLimits:
+        fake = FakeLimits(soft, hard)
+        monkeypatch.setattr(hardware, "resource", fake)
+
+        return fake
+
+    def test_a_low_limit_is_raised(self, monkeypatch):
+        fake = self.limits(monkeypatch, 1024, 2**19)
+
+        assert Hardware.allow_open_files() == hardware.OPEN_FILES
+        assert fake.limits == (hardware.OPEN_FILES, 2**19)
+
+    def test_up_to_the_hard_limit(self, monkeypatch):
+        fake = self.limits(monkeypatch, 256, 4096)
+
+        assert Hardware.allow_open_files() == 4096
+        assert fake.limits == (4096, 4096)
+
+    def test_an_unlimited_hard_limit(self, monkeypatch):
+        fake = self.limits(monkeypatch, 1024, resource.RLIM_INFINITY)
+
+        assert Hardware.allow_open_files() == hardware.OPEN_FILES
+        assert fake.limits == (hardware.OPEN_FILES, resource.RLIM_INFINITY)
+
+    @pytest.mark.parametrize(
+        "soft", [hardware.OPEN_FILES, 2**19, resource.RLIM_INFINITY]
+    )
+    def test_a_higher_limit_is_kept(self, monkeypatch, soft):
+        """A process which allows more files keeps its limit: it is never lowered."""
+        fake = self.limits(monkeypatch, soft, resource.RLIM_INFINITY)
+
+        assert Hardware.allow_open_files() == soft
+        assert fake.limits == (soft, resource.RLIM_INFINITY) and fake.set == 0
+
+    def test_a_hard_limit_already_reached(self, monkeypatch):
+        fake = self.limits(monkeypatch, 512, 512)
+
+        assert Hardware.allow_open_files() == 512
+        assert fake.set == 0
+
+    def test_without_limits(self, monkeypatch):
+        """Windows has no resource module: nothing to raise."""
+        monkeypatch.setattr(hardware, "resource", None)
+
+        assert Hardware.allow_open_files() == -1
+
+    def test_raised_before_the_workers_start(self, hdf5, monkeypatch):
+        calls = []
+        monkeypatch.setattr(Hardware, "allow_open_files", lambda: calls.append(1))
+
+        with_workers = LoaderConfig("file", 4, 1, "device")
+        auto_loader(hdf5.hdf5_file, batch_size=4, config=with_workers, device="cpu")
+        assert len(calls) == 1
+
+        Keep(Output("a"), Every()).selections(hdf5, cache=False, config=with_workers)
+        assert len(calls) == 2
+
+        # no worker, nothing to raise
+        without = LoaderConfig("file", 4, 0, "device")
+        auto_loader(hdf5.hdf5_file, batch_size=4, config=without, device="cpu")
+        Keep(Output("a"), Every()).selections(hdf5, cache=False, config=without)
+        assert len(calls) == 2
+
+    @pytest.mark.timeout(120)
+    def test_workers_under_a_low_limit(self, hdf5):
+        """The failure it prevents: workers building graphs, 64 open files allowed."""
+        script = textwrap.dedent(f"""
+            import resource
+            from torchms.data import LoaderConfig, auto_loader
+            from torchms.graph.transforms import AddRadiusGraph, AddTriplets
+
+            resource.setrlimit(
+                resource.RLIMIT_NOFILE,
+                (64, resource.getrlimit(resource.RLIMIT_NOFILE)[1]),
+            )
+            graphs = AddRadiusGraph(3.0, geometry=True)
+            loader = auto_loader(
+                {str(hdf5.hdf5_file)!r},
+                batch_size=1,
+                transform=lambda s: AddTriplets()(graphs(s)),
+                config=LoaderConfig("file", 1, 4, "workers"),
+                device="cpu",
+            )
+            for epoch in range(3):
+                for structures in loader:
+                    pass
+            print("ok")
+            """)
+        run = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, check=False
+        )
+
+        assert run.returncode == 0, run.stderr[-2000:]
+        assert run.stdout.strip() == "ok"
+
+
+@dataclass(frozen=True)
+class Every:
+    """A condition which keeps every structure."""
+
+    def __call__(self, structures: Structures) -> torch.Tensor:
+        return torch.ones(len(structures.num_atoms), dtype=torch.bool)
+
+
+class TestDatasets:
     def test_path(self, hdf5):
         loader = auto_loader(hdf5.hdf5_file, batch_size=4, device="cpu")
 
@@ -286,17 +427,17 @@ class TestSource:
         setattr(hub, "hf_hub_download", download)
         monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
 
-        loader = auto_loader("mp-20", "test", batch_size=4, device="cpu", revision="v1")
-        again = auto_loader("MP_20/test", batch_size=4, device="cpu")
+        dataset = load_dataset("mp-20", revision="v1")
+        loader = auto_loader("MP_20", batch_size=4, device="cpu")
 
-        assert len(loader.dataset) == len(again.dataset) == N
+        assert len(dataset) == len(loader.dataset) == N
         assert calls[0] == (
             "materials-toolkits/mp-20",
-            "test.hdf5",
+            "all.hdf5",
             "dataset",
             {"revision": "v1"},
         )
-        assert calls[1][:2] == ("materials-toolkits/mp-20", "test.hdf5")
+        assert calls[1][:2] == ("materials-toolkits/mp-20", "all.hdf5")
 
     def test_unknown_name(self):
         with pytest.raises(KeyError, match="unknown dataset"):
@@ -308,29 +449,24 @@ class TestSource:
         with pytest.raises(ValueError, match="augment"):
             auto_loader(hdf5, batch_size=4, device="cpu")
 
-    def test_split_of_a_file(self, hdf5):
-        with pytest.raises(ValueError, match="split"):
-            auto_loader(hdf5.hdf5_file, "train", batch_size=4, device="cpu")
-
     def test_batch_size(self, hdf5):
         with pytest.raises(ValueError, match="positive"):
             auto_loader(hdf5, batch_size=0, device="cpu")
 
 
 def configs(device: str) -> list[LoaderConfig]:
-    """One configuration per way of loading, on a device."""
-    target = torch.device(device)
+    """One configuration per way of loading, for batches of 4 on a device."""
     made = [
-        LoaderConfig(target, "ram", 4, 4, 0, "workers"),
-        LoaderConfig(target, "file", 4, 4, 0, "workers"),
-        LoaderConfig(target, "file", 4, 4, 2, "workers"),
-        LoaderConfig(target, "ram", 4, 8, 0, "device"),
-        LoaderConfig(target, "file", 4, 8, 0, "device"),
-        LoaderConfig(target, "file", 4, 8, 2, "device"),
-        LoaderConfig(target, "ram", 4, 4, 0, "device"),
+        LoaderConfig("ram", 4, 0, "workers"),
+        LoaderConfig("file", 4, 0, "workers"),
+        LoaderConfig("file", 4, 2, "workers"),
+        LoaderConfig("ram", 8, 0, "device"),
+        LoaderConfig("file", 8, 0, "device"),
+        LoaderConfig("file", 8, 2, "device"),
+        LoaderConfig("ram", 4, 0, "device"),
     ]
     if device == "cuda":
-        made.append(LoaderConfig(target, "gpu", 4, 8, 0, "device"))
+        made.append(LoaderConfig("gpu", 8, 0, "device"))
 
     return made
 
@@ -340,16 +476,31 @@ WAYS = [(device, i) for device in DEVICES for i in range(len(configs(device)))]
 
 
 @pytest.fixture(params=WAYS, ids=lambda way: f"{way[0]}-{way[1]}")
-def config(request) -> LoaderConfig:
-    device, i = request.param
+def way(request) -> tuple[str, int]:
+    """A device, and the position of a configuration of configs."""
+    return request.param
+
+
+@pytest.fixture
+def device(way) -> torch.device:
+    return torch.device(way[0])
+
+
+@pytest.fixture
+def config(way) -> LoaderConfig:
+    device, i = way
 
     return configs(device)[i]
 
 
 @pytest.mark.timeout(120)
 class TestLoader:
-    def test_every_structure_once_with_its_graph(self, hdf5, structures, config):
-        loader = auto_loader(hdf5, batch_size=4, transform=chain(), config=config)
+    def test_every_structure_once_with_its_graph(
+        self, hdf5, structures, config, device
+    ):
+        loader = auto_loader(
+            hdf5, batch_size=4, transform=chain(), config=config, device=device
+        )
         batches = list(loader)
 
         assert len(batches) == len(loader) == 6
@@ -359,8 +510,8 @@ class TestLoader:
         for k, batch in enumerate(batches):
             expected = chain()(Structures.collate(structures[4 * k : 4 * k + 4]))
 
-            assert batch.device().type == config.device.type
-            assert batch.graph.device().type == config.device.type
+            assert batch.device().type == device.type
+            assert batch.graph.device().type == device.type
             assert torch.equal(batch.x.cpu(), expected.x)
             assert torch.equal(batch.graph.edge_index.cpu(), expected.graph.edge_index)
             assert torch.equal(batch.graph.edge_ptr.cpu(), expected.graph.edge_ptr)
@@ -371,23 +522,30 @@ class TestLoader:
                 atol=1e-5,
             )
 
-    def test_without_transform(self, hdf5, config):
-        loader = auto_loader(hdf5, batch_size=4, config=config)
+    def test_without_transform(self, hdf5, config, device):
+        loader = auto_loader(hdf5, batch_size=4, config=config, device=device)
 
         energy = torch.cat([batch.total_energy for batch in loader])
         assert energy.tolist() == list(range(N))
         assert all(batch.graph is None for batch in loader)
 
-    def test_drop_last(self, hdf5, config):
-        loader = auto_loader(hdf5, batch_size=4, config=config, drop_last=True)
+    def test_drop_last(self, hdf5, config, device):
+        loader = auto_loader(
+            hdf5, batch_size=4, config=config, device=device, drop_last=True
+        )
 
         assert len(loader) == 5
         assert [len(batch.num_atoms) for batch in loader] == [4] * 5
 
-    def test_shuffle(self, hdf5, config):
+    def test_shuffle(self, hdf5, config, device):
         generator = torch.Generator().manual_seed(0)
         loader = auto_loader(
-            hdf5, batch_size=4, config=config, shuffle=True, generator=generator
+            hdf5,
+            batch_size=4,
+            config=config,
+            device=device,
+            shuffle=True,
+            generator=generator,
         )
 
         first = torch.cat([batch.total_energy for batch in loader]).tolist()
@@ -397,13 +555,14 @@ class TestLoader:
         assert first != list(range(N))
         assert first != second
 
-    def test_same_seed_same_order(self, hdf5, config):
+    def test_same_seed_same_order(self, hdf5, config, device):
         orders = []
         for _ in range(2):
             loader = auto_loader(
                 hdf5,
                 batch_size=4,
                 config=config,
+                device=device,
                 shuffle=True,
                 generator=torch.Generator().manual_seed(1),
             )
@@ -411,11 +570,12 @@ class TestLoader:
 
         assert orders[0] == orders[1]
 
-    def test_augmentations_before_the_graphs(self, hdf5, structures, config):
+    def test_augmentations_before_the_graphs(self, hdf5, structures, config, device):
         loader = auto_loader(
             hdf5,
             batch_size=4,
             config=config,
+            device=device,
             transform=AddRadiusGraph(3.0, geometry=True),
             augment=LatticeRotation(),
         )
@@ -433,8 +593,8 @@ class TestLoader:
             first.graph.edge_distance, first.graph.edges_distances(), atol=1e-5
         )
 
-    def test_where_the_dataset_is(self, hdf5, config):
-        loader = auto_loader(hdf5, batch_size=4, config=config)
+    def test_where_the_dataset_is(self, hdf5, config, device):
+        loader = auto_loader(hdf5, batch_size=4, config=config, device=device)
 
         if config.storage == "file":
             assert isinstance(loader.dataset, HDF5Dataset)
@@ -448,7 +608,7 @@ class TestConfig:
     def test_detected_without_gpu(self, hdf5):
         loader = auto_loader(hdf5, batch_size=4, transform=chain(), device="cpu")
 
-        assert loader.config.device == torch.device("cpu")
+        assert loader.hardware.device == torch.device("cpu")
         assert loader.config.graphs_on == "workers"
         assert loader.config.loader_batch_size == 4
         assert loader.hardware.gpu_name is None
@@ -465,16 +625,27 @@ class TestConfig:
         assert sum(len(batch.num_atoms) for batch in again) == N
 
     def test_large_batch_must_be_a_multiple(self, hdf5):
-        config = LoaderConfig(torch.device("cpu"), "ram", 4, 6, 0, "device")
+        config = LoaderConfig("ram", 6, 0, "device")
 
-        with pytest.raises(ValueError, match="multiple"):
-            auto_loader(hdf5, batch_size=4, config=config)
+        with pytest.raises(ValueError, match="multiple of the batch size, 4"):
+            auto_loader(hdf5, batch_size=4, config=config, device="cpu")
 
     def test_dataset_in_memory_has_no_file(self, hdf5):
-        config = LoaderConfig(torch.device("cpu"), "file", 4, 4, 0, "workers")
+        config = LoaderConfig("file", 4, 0, "workers")
 
         with pytest.raises(ValueError, match="no file"):
-            auto_loader(InMemoryDataset.from_hdf5(hdf5), batch_size=4, config=config)
+            auto_loader(
+                InMemoryDataset.from_hdf5(hdf5),
+                batch_size=4,
+                config=config,
+                device="cpu",
+            )
+
+    def test_gpu_storage_needs_a_gpu(self, hdf5):
+        config = LoaderConfig("gpu", 4, 0, "device")
+
+        with pytest.raises(ValueError, match="give auto_loader a GPU"):
+            auto_loader(hdf5, batch_size=4, config=config, device="cpu")
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="no GPU")
@@ -514,7 +685,7 @@ class TestProbe:
         loader = auto_loader(hdf5, batch_size=4, transform=chain(), shuffle=True)
         config = loader.config
 
-        assert config.device.type == "cuda"
+        assert loader.hardware.device.type == "cuda"
         assert config.storage == "gpu"
         assert config.graphs_on == "device"
         assert config.loader_batch_size % 4 == 0
@@ -532,7 +703,7 @@ class TestProbe:
         assert sum(len(batch.num_atoms) for batch in loader) == N
 
 
-class TestSeveralSources:
+class TestSeveralDatasets:
     @pytest.fixture
     def molecules(self, tmp_path) -> HDF5Dataset:
         generator = torch.Generator().manual_seed(1)
@@ -555,7 +726,8 @@ class TestSeveralSources:
 
     def test_crystals_and_molecules(self, hdf5, molecules):
         loader = auto_loader(
-            [hdf5.hdf5_file, molecules],
+            hdf5.hdf5_file,
+            molecules,
             batch_size=6,
             transform=AddRadiusGraph(3.0),
             shuffle=True,
@@ -581,15 +753,12 @@ class TestSeveralSources:
             molecule = ~batch.pbc.all(dim=1)[batch.graph.edge_batch]
             assert (batch.graph.edge_shift[molecule] == 0).all()
 
-    def test_split_and_empty_list(self, hdf5):
-        with pytest.raises(ValueError, match="split"):
-            auto_loader([hdf5], "train", batch_size=4, device="cpu")
-
+    def test_empty_list(self):
         with pytest.raises(ValueError, match="at least one"):
-            auto_loader([], batch_size=4, device="cpu")
+            auto_loader(batch_size=4, device="cpu")
 
     def test_datasets_too_large_for_memory(self, hdf5, monkeypatch):
-        monkeypatch.setattr(auto, "RAM_SHARE", 0.0)
+        monkeypatch.setattr(loader_config, "RAM_SHARE", 0.0)
 
         with pytest.raises(ValueError, match="do not fit"):
-            auto_loader([hdf5, hdf5], batch_size=4, device="cpu")
+            auto_loader(hdf5, hdf5, batch_size=4, device="cpu")

@@ -154,6 +154,9 @@ coordinates are one atom, and sites of several elements at one place are one ato
 most occupied element, as ASE reads them. Blocks without atoms are left out. The lattice is rebuilt from the cell lengths and angles, in the standard orientation (first
 vector along x).
 
+To train on a folder of CIF files, `CifDataset("cifs/")` reads them, written once to an HDF5
+file: see [Your own structures](preprocessing.md#a-folder-of-cif-files).
+
 ## Reading VASP
 
 ```{.python notest}
@@ -168,4 +171,5 @@ positions, selective dynamics, a negative scaling factor (the volume of the cell
 them. What follows the positions (velocities) is not read. A file of VASP 4 has no line of
 elements: give them as `species=["Na", "Cl"]`, unless its comment lists them. The lattice is
 the one of the file, not reoriented. Energies are not read: they are in the OUTCAR, not in
-these files.
+these files. To train on them, and to add their energies, see
+[Your own structures](preprocessing.md#vasp-files).

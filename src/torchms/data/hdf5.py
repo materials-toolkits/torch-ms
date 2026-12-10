@@ -3,7 +3,7 @@
 import dataclasses
 import os
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any, Union
+from typing import TYPE_CHECKING, Any, Union
 import logging
 
 import h5py
@@ -16,14 +16,22 @@ from torchms.extras import import_extra
 
 from .batching import Structures
 
+if TYPE_CHECKING:
+    from .loader.node import Node
+    from .loader.outputs import Outputs
+
 logger = logging.getLogger(__name__)
 
 # group of the file holding the properties of Structures.properties
 PROPERTIES_GROUP = "properties"
 
 # rows are read as one block of the file when the block is at most this many
-# times larger than what is asked
-DENSE_BLOCK = 8
+# times larger than what is asked: h5py reads scattered rows chunk by chunk,
+# slower than the whole block up to about one row in a thousand
+DENSE_BLOCK = 1000
+
+# rows of the file read at most at once, a window: bounds the memory of a block
+READ_WINDOW = 1 << 22
 
 # indices of structures of a dataset
 Indices = torch.Tensor | np.ndarray | Sequence[int]
@@ -70,7 +78,7 @@ class HDF5Dataset(Dataset):
     once, to the whole batch.
 
     A dataset can be some of the structures of its file only: the part of a
-    split, or the structures kept by a filter. See subset and filter.
+    split, or the structures kept by a pipeline. See subset.
 
     Args:
         hdf5_file: Path of the HDF5 file.
@@ -198,49 +206,47 @@ class HDF5Dataset(Dataset):
         """The same dataset with another transform."""
         return HDF5Dataset(self.hdf5_file, transform, self.indices)
 
-    def filter(
+    def select(
         self,
-        condition: Callable[[Structures], torch.Tensor],
-        chunk_size: int = 65536,
-    ) -> "HDF5Dataset":
-        """Dataset of the structures which pass a condition.
+        pipeline: "Node | str | os.PathLike",
+        cache: str | os.PathLike | bool = True,
+    ) -> "Outputs":
+        """The outputs of a pipeline of selections, each one a dataset.
 
-        The same structures are kept, in the same order, as by the filter of
-        the dataset held in memory, on a CPU or a GPU: the condition is given
-        the same batches. The dataset stays a dataset read from its file.
+        load_dataset(name, select=pipeline) does the same from a name or a
+        path. The selections are computed once, then kept in a JSON file:
+        next to the
+        file of the dataset by default.
 
         Args:
-            condition: Gives the mask of the structures of a batch to keep,
-                shape (n_struct,): a torchms.data.filters.Filter, or any
-                function. It is given the structures without the transform,
-                on the CPU.
-            chunk_size: Number of structures read and given to the condition
-                at once.
+            pipeline: The pipeline (torchms.data.loader), or the path of its
+                YAML file (Node.save).
+            cache: The JSON file of the selections. True for the default
+                file, see Selections.default_file, False to compute them at
+                each call.
 
         Returns:
-            A subset of the dataset, in the same order, reading the same file.
+            The dataset of each Output of the pipeline, by its name,
+            outputs["train"]: a subset of this dataset, given to auto_loader
+            as it is.
 
         Examples:
             >>> import tempfile
-            >>> from torchms.data.filters import Filter
-            >>> batch = Structures.collate([Structures.diamond(), Structures.water()])
+            >>> from torchms.data.loader import Output, Split
+            >>> split = Split(Output("train"), Output("val"), ratios=(0.8, 0.2))
             >>> with tempfile.TemporaryDirectory() as directory:
             ...     file = os.path.join(directory, "structures.hdf5")
-            ...     HDF5Dataset.from_structures(file, [batch, batch])
-            ...     molecules = HDF5Dataset(file).filter(Filter(periodic=False))
-            ...     len(molecules), molecules[:].num_atoms
-            (2, tensor([3, 3]))
+            ...     HDF5Dataset.from_structures(file, [Structures.water()] * 10)
+            ...     outputs = HDF5Dataset(file).select(split)
+            ...     len(outputs["train"]), len(outputs["val"])
+            (8, 2)
         """
-        plain = self.with_transform(None)
+        # the loader is built on the datasets, it is imported when it is used
+        from torchms.data.loader.outputs import (  # pylint: disable=import-outside-toplevel
+            Outputs,
+        )
 
-        # the structures are read by chunks: a file can be larger than memory
-        masks = [
-            condition(plain[start : start + chunk_size]).cpu()
-            for start in range(0, len(self), chunk_size)
-        ]
-        kept = torch.cat(masks).nonzero().squeeze(1)
-
-        return self.subset(kept)
+        return Outputs.of(self, pipeline, cache)
 
     def has_pbc(self) -> bool:
         """Whether the file says which structures are periodic.
@@ -275,27 +281,37 @@ class HDF5Dataset(Dataset):
         """
         dataset = self.dataset(name)
 
-        if len(indices) > 0:
-            first, last = int(indices.min()), int(indices.max())
-
-            # rows close to each other are read as one block of the file, and
-            # taken from it: reading rows one by one is much slower
-            if last - first + 1 <= DENSE_BLOCK * len(indices):
-                block = dataset[first : last + 1]
-
-                if len(block) == len(indices) and bool(
-                    (indices[1:] > indices[:-1]).all()
-                ):
-                    return torch.from_numpy(block)
-
-                return torch.from_numpy(block[indices - first])
-
-        if len(indices) < 2 or bool((indices[1:] > indices[:-1]).all()):
+        if len(indices) == 0:
             return torch.from_numpy(dataset[indices])
 
-        unique, inverse = np.unique(indices, return_inverse=True)
+        # sorted rows without duplicates, put back in the order asked after
+        inverse = None
+        if len(indices) > 1 and not bool((indices[1:] > indices[:-1]).all()):
+            indices, inverse = np.unique(indices, return_inverse=True)
 
-        return torch.from_numpy(dataset[unique][inverse])
+        parts = []
+        start = 0
+        while start < len(indices):
+            # the rows of a window of the file
+            end = int(np.searchsorted(indices, indices[start] + READ_WINDOW))
+            rows = indices[start:end]
+            first, last = int(rows[0]), int(rows[-1])
+
+            if last - first + 1 == len(rows):
+                parts.append(dataset[first : last + 1])
+            elif last - first + 1 <= DENSE_BLOCK * len(rows):
+                # rows close enough: the block is read, and they are taken from it
+                parts.append(dataset[first : last + 1][rows - first])
+            else:
+                # a few rows far from each other
+                parts.append(dataset[rows])
+            start = end
+
+        values = parts[0] if len(parts) == 1 else np.concatenate(parts)
+        if inverse is not None:
+            values = values[inverse]
+
+        return torch.from_numpy(values)
 
     def __getitem__(self, idx):
         """Get structures by index.
@@ -384,9 +400,6 @@ class HDF5Dataset(Dataset):
         repo_id: str,
         filename: str,
         transform: Callable[[Structures], Structures] | None = None,
-        filter: (  # pylint: disable=redefined-builtin
-            Callable[[Structures], torch.Tensor] | None
-        ) = None,
         **kwargs: Any,
     ) -> "HDF5Dataset":
         """Load a preprocessed dataset from a Hugging Face dataset repository.
@@ -397,7 +410,6 @@ class HDF5Dataset(Dataset):
             repo_id: Repository name, e.g. "user/dataset".
             filename: Path of the HDF5 file inside the repository.
             transform: Optional transform to apply to structures.
-            filter: Optional condition on the structures kept, see filter.
             **kwargs: Forwarded to huggingface_hub.hf_hub_download
                 (revision, token, cache_dir, ...).
         """
@@ -412,12 +424,7 @@ class HDF5Dataset(Dataset):
         hdf5_file = hub.hf_hub_download(
             repo_id, filename, repo_type="dataset", **kwargs
         )
-        dataset = cls(hdf5_file, transform=transform)
-
-        if filter is not None:
-            dataset = dataset.filter(filter)
-
-        return dataset
+        return cls(hdf5_file, transform=transform)
 
     @classmethod
     def get_tensor_type(cls, annotated_type: str) -> Union[torch.dtype, None]:
@@ -488,7 +495,9 @@ class HDF5Dataset(Dataset):
 
         datasets = {}
         for field in dataclasses.fields(Structures):
-            if field.name.startswith("_"):
+            # the source is the place of a dataset among the ones combined,
+            # not a field of its file
+            if field.name.startswith("_") or field.name == "source":
                 continue
 
             dtype = cls.get_tensor_type(str(field.type))

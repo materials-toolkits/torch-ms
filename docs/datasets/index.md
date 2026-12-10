@@ -53,9 +53,12 @@ Nothing is removed from the files. A good default for each dataset, with what it
 page of each dataset has the others and what they keep.
 
 ```{.python notest}
-from torchms.data import Filter, load_dataset
+from torchms.data import Filter, auto_loader, load_dataset
+from torchms.data.loader import Keep, Output
 
-dataset = load_dataset("qm9", filter=Filter(equal={"uncharacterized": 0}))
+pipeline = Keep(Output("kept"), Filter(equal={"uncharacterized": 0}))
+outputs = load_dataset("qm9", select=pipeline)
+loader = auto_loader(outputs["kept"], batch_size=128)
 ```
 
 | Dataset | Recommended filter | Keeps | Why |
@@ -71,7 +74,7 @@ dataset = load_dataset("qm9", filter=Filter(equal={"uncharacterized": 0}))
 | `zinc250k` | `Filter(equal={"mmff_converged": 1})` | 249,425 of 249,427 | relaxation not converged |
 
 These are defaults to start from, not rules: they are what the known problems of each source
-ask for. See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for the settings.
+ask for. See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for the settings.
 
 ## Format
 

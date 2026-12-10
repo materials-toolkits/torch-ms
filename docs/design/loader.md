@@ -92,6 +92,25 @@ graphs are built on the CPU. Reading MP-20 from its file, without transform:
 one, 16 at most, to read a file or to build graphs without GPU. The cores are the ones of
 the job under Slurm, not the ones of the node.
 
+### Open files
+
+A worker sends each tensor of a batch to the training process as a file descriptor, which
+stays open until the batch is used. A batch with its graphs has dozens of tensors, and
+several batches are on their way at once: under the soft limit of open files of a shell,
+1024 by default on many systems and lower on some, the loader fails after a few batches:
+
+```text
+RuntimeError: received 0 items of ancdata
+OSError: [Errno 24] Too many open files
+```
+
+`auto_loader` and `dataset.select` call `Hardware.allow_open_files()` before they start
+workers. It raises the soft limit of the process to 65,536 with `resource.setrlimit`, or to
+the hard limit when it is lower: the hard limit is the one the system allows, which a process
+cannot raise. A limit already higher is kept, never lowered, and nothing is done on Windows.
+A `DataLoader` with workers made by hand needs the same call, see
+[A dataset in a `DataLoader`](#a-dataset-in-a-dataloader).
+
 ### Where the graphs are built
 
 A graph transform builds its graph on the device of the structures it is given. It can be
@@ -227,14 +246,19 @@ hundreds of atoms, and a machine where the file or the CPU alone is the right ch
 
 ### Several datasets
 
-A list of sources is loaded as one dataset in memory, on the GPU if it fits there by the rule
-above, in RAM otherwise: a shuffled batch then mixes the structures of all of them, crystals
-and molecules. A file cannot be shuffled with another one at this speed, so datasets which do
-not fit together in memory are refused with an error. The rest is the table above.
+The datasets given to one call of `auto_loader` are loaded as one dataset in memory, on the
+GPU if they fit there by the rule above, in RAM otherwise: a shuffled batch then mixes the
+structures of all of them, crystals and molecules. A file cannot be shuffled with another one
+at this speed, so datasets which do not fit together in memory are refused with an error. The
+rest is the table above.
 
-With `counts`, every batch holds a fixed number of structures of each source. This is done by
-the order of an epoch and by nothing else: the structures go by groups of `batch_size`,
-`counts[i]` of them from the source `i`. The graphs are still built on large batches, which
+Each call decides for its own datasets, from the memory free when it is called: the loader of
+training first, the largest, then the ones of validation in what it left.
+
+With the `shares` of `auto_loader` (see [Several datasets](../guide/datasets.md#several-datasets)),
+every batch holds a fixed number of structures of each dataset. This is done by the order of an
+epoch and by nothing else: the structures go by groups of `batch_size`, `counts[i]` of them
+from the dataset `i` (see `MixedDataset.order`). The graphs are still built on large batches, which
 are multiples of `batch_size`, and `Structures.split` cuts them in consecutive structures: the
 batches given have the shares asked, at the speed of a plain loader. A sampler which drew each
 batch apart would have built the graphs batch by batch.
@@ -268,13 +292,14 @@ structures kept are copied once.
 `loader.config` says what was chosen, with the reason of each choice and what was measured:
 
 ```{.python notest}
-loader = auto_loader("mp-20", "train", batch_size=128, transform=graphs, shuffle=True)
-print(loader.config)
+loader = auto_loader("mp-20", batch_size=128, transform=graphs, shuffle=True)
+print(loader)   # or loader.config, without the first line
 ```
 
 ```text
-device cuda, dataset on the GPU, 0 workers
-batches of 128, built by 512 on the device
+AutoLoader: 354 batches of 128 structures, 45229 structures by epoch
+dataset on the GPU, 0 workers
+graphs built by batches of 512 on the device
 - dataset on the GPU: 9 MB is at most 20% of the 7.1 GB free on it
 - no worker: the batches are taken from memory
 - graphs built on the GPU by batches of 512, split in batches of 128: the smallest within
@@ -289,12 +314,15 @@ It is a `LoaderConfig`:
 
 | Field | Values | |
 |---|---|---|
-| `device` | a `torch.device` | device of the batches |
 | `storage` | `"gpu"`, `"ram"`, `"file"` | where the dataset lives |
-| `batch_size` | | structures of the batches given |
-| `loader_batch_size` | a multiple of `batch_size` | structures of the batches the graphs are built on |
+| `loader_batch_size` | a multiple of the `batch_size` of the loader | structures of the batches the graphs are built on |
 | `num_workers` | | workers of the `DataLoader` |
 | `graphs_on` | `"device"`, `"workers"` | where the transform runs |
+
+The device of the batches is the one given to `auto_loader`, and their size its
+`batch_size`: a config only says how a dataset is loaded. `auto_loader` refuses a config
+which puts the dataset on the GPU without a GPU, or whose `loader_batch_size` is not a
+multiple of its `batch_size`.
 
 To change a choice, copy the config with the field changed and give it back. Nothing is
 detected nor measured when a config is given:
@@ -308,19 +336,16 @@ config = replace(loader.config, storage="ram")
 # or: smaller batches for the graphs, to use less memory of the GPU
 config = replace(loader.config, loader_batch_size=256)
 
-loader = auto_loader("mp-20", "train", batch_size=128, transform=graphs, config=config)
+loader = auto_loader("mp-20", batch_size=128, transform=graphs, config=config)
 ```
 
 A config can also be written whole, to use the same one on every machine:
 
 ```python
-import torch
 from torchms.data import LoaderConfig
 
 config = LoaderConfig(
-    device=torch.device("cuda"),
     storage="gpu",
-    batch_size=128,
     loader_batch_size=2048,
     num_workers=0,
     graphs_on="device",
@@ -335,7 +360,7 @@ Two arguments of `auto_loader` change how the config is found, without giving on
 | `probe=False` | the size of the large batches is not measured: 8,192 on a GPU of 16 GB or more, 2,048 otherwise |
 
 `detect_hardware()` returns what is detected, and `loader.hardware` what the loader saw.
-`scripts/benchmark_auto.py` measures `auto_loader` against each place of the dataset on your
+`benchmarks/auto.py` measures `auto_loader` against each place of the dataset on your
 machine and your file.
 
 ## Setting a loader up by hand
@@ -353,8 +378,17 @@ other arguments of `DataLoader` work as usual.
 from torch.utils.data import DataLoader
 from torchms.data import load_dataset
 
-dataset = load_dataset("mp-20", "train", transform=augment)
+dataset = load_dataset("mp-20").with_transform(augment)
 loader = DataLoader(dataset, batch_size=128, shuffle=True, num_workers=8)
+```
+
+The workers send their batches as open files: call `Hardware.allow_open_files()` before a
+loader with workers, which `auto_loader` does for its own, see [Open files](#open-files).
+
+```{.python notest}
+from torchms.data.loader import Hardware
+
+Hardware.allow_open_files()  # the soft limit of open files, raised for the workers
 ```
 
 The loader batches `Structures` with `Structures.collate`, registered as the default collate
@@ -367,7 +401,7 @@ the dataset, after the augmentations:
 ```{.python notest}
 from torchms.data.augmentation import Compose
 
-dataset = load_dataset("mp-20", "train", transform=Compose([augment, graphs]))
+dataset = load_dataset("mp-20").with_transform(Compose([augment, graphs]))
 ```
 
 ### `OnDevice`: the device, the graphs, the split
@@ -419,10 +453,25 @@ large = graphs(dataset[:8192].to("cuda"))     # the graphs of 8,192 structures, 
 batches = large.split(128)                    # 64 batches of 128, with their graphs
 ```
 
+### Selections without datasets
+
+`dataset.select(pipeline)` gives datasets. It is built on `pipeline.selections(dataset)`,
+which gives the `Selections`: the indices of each output in the dataset, ascending, and the
+nodes which selected them. The same file of selections serves both, see
+[Keeping the selections](../guide/datasets.md#keeping-the-selections).
+
+```{.python notest}
+selections = pipeline.selections(load_dataset("mp-20"))
+selections["train"]                       # the indices of the output train
+selections.selections["train"].steps      # the nodes, from the first one to train
+```
+
+`outputs.indices("train")` and `outputs.selections` give the same from the outputs.
+
 ### Measuring a setup
 
 | Script | Measures |
 |---|---|
-| `scripts/benchmark_auto.py` | `auto_loader` against each place of the dataset, and a plain loader |
-| `scripts/benchmark_loader.py` | reading, each graph transform, the number of workers, workers against GPU |
-| `scripts/benchmark_graph_gpu.py` | the size of the batches on a GPU, the operations of a call, `torch.compile` |
+| `benchmarks/auto.py` | `auto_loader` against each place of the dataset, and a plain loader |
+| `benchmarks/pipeline.py` | the loaders of a filtered and split dataset: a pipeline against filtering by hand |
+| `benchmarks/graph_gpu.py` | the size of the batches on a GPU, the operations of a call, `torch.compile` |

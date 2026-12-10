@@ -5,8 +5,9 @@ For a dataset and two chains of graph transforms, prints the configuration
 auto_loader detects, then the structures per second it gives, against the same
 loader with each storage forced, and against a plain DataLoader.
 
-    uv run python scripts/benchmark_auto.py datasets/mp_20/train.hdf5
-    uv run python scripts/benchmark_auto.py mp-20 --split train
+    uv run python benchmarks/auto.py
+    uv run python benchmarks/auto.py --source mp-20
+    uv run python benchmarks/auto.py --source datasets/mp_20/all.hdf5
 """
 
 import argparse
@@ -18,7 +19,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from torchms.data import OnDevice, Structures, auto_loader
-from torchms.data.auto import MAX_WORKERS
+from torchms.data.loader.config import MAX_WORKERS
 from torchms.data.augmentation import Compose
 from torchms.graph.transforms import AddQuadruplets, AddRadiusGraph, AddTriplets
 
@@ -63,8 +64,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("source", help="HDF5 file, or name of a published dataset")
-    parser.add_argument("--split", help="split of a published dataset")
+    parser.add_argument(
+        "--source", default="mp-20", help="HDF5 file, or name of a published dataset"
+    )
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--seconds", type=float, default=8.0, help="per measure")
     args = parser.parse_args()
@@ -74,11 +76,7 @@ def main() -> None:
     for name, chain in chains().items():
         start = time.perf_counter()
         loader = auto_loader(
-            args.source,
-            args.split,
-            batch_size=args.batch_size,
-            transform=chain,
-            shuffle=True,
+            args.source, batch_size=args.batch_size, transform=chain, shuffle=True
         )
         setup = time.perf_counter() - start
         config, hardware = loader.config, loader.hardware
@@ -96,13 +94,12 @@ def main() -> None:
             "ram": replace(config, storage="ram", num_workers=0),
             "file": replace(config, storage="file", num_workers=workers),
         }
-        if config.device.type != "cuda":
+        if hardware.device.type != "cuda":
             del forced["gpu"]
 
         for storage, forced_config in forced.items():
             loader = auto_loader(
                 args.source,
-                args.split,
                 batch_size=args.batch_size,
                 transform=chain,
                 shuffle=True,
@@ -115,24 +112,21 @@ def main() -> None:
             del loader
 
         # a DataLoader of the batch size, graphs built on the device per batch
+        plain_config = replace(
+            config,
+            storage="file",
+            num_workers=workers,
+            loader_batch_size=args.batch_size,
+        )
         plain = auto_loader(
-            args.source,
-            args.split,
-            batch_size=args.batch_size,
-            shuffle=True,
-            config=replace(
-                config,
-                storage="file",
-                num_workers=workers,
-                loader_batch_size=args.batch_size,
-            ),
+            args.source, batch_size=args.batch_size, shuffle=True, config=plain_config
         )
         assert isinstance(plain.loader, DataLoader)
         rows.append(
             (
                 f"plain DataLoader of {args.batch_size}, {workers} workers, graphs "
                 "built per batch",
-                rate(OnDevice(plain.loader, config.device, chain), args.seconds),
+                rate(OnDevice(plain.loader, hardware.device, chain), args.seconds),
             )
         )
 

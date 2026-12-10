@@ -121,3 +121,8 @@ def test_unknown_name():
 
 def test_settings_are_shown():
     assert "max_atoms=64" in repr(Filter(max_atoms=64, equal={"disorder": 0}))
+
+
+def test_a_filter_is_frozen():
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        Filter().max_atoms = 3  # type: ignore[misc]

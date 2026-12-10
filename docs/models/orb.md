@@ -14,12 +14,16 @@ Total energy of a structure predicted by orb-v3 conservative, the model of the [
 | Largest difference with the original | 2.7e-5 eV/atom below 120 neighbours, 1.7e-4 above |
 
 ```{.python notest}
-from torchms.data import load_dataset
+from torchms.data import auto_loader
 from torchms.models import OrbV3
 
-dataset = load_dataset("mp-20", "test", transform=OrbV3.transform())
 model = OrbV3.from_pretrained(device="cuda")
-energy = model(dataset[:32].to("cuda"))        # (32,), eV
+loader = auto_loader(
+    "mp-20", batch_size=128, transform=OrbV3.transform(), device="cuda"
+)
+
+for structures in loader:                  # on the GPU, with the graph built there
+    energy = model(structures)             # (128,), eV
 ```
 
 ## The rewrite

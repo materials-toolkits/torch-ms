@@ -5,10 +5,10 @@ structures of Alexandria and of MP-20 with at most 20 atoms per cell and at most
 above the hull, relaxed again with PBE so that their energies are consistent. MatterGen
 excluded the structures with Tc, Pm or an element after Bi (atomic number 84 or more).
 
-| Split | Structures | Alexandria | Materials Project |
+| Part, `split` | Structures | Alexandria | Materials Project |
 |---|---|---|---|
-| `train` | 607,683 | 568,103 | 39,580 |
-| `val` | 67,521 | 63,115 | 4,406 |
+| `train`, 0 | 607,683 | 568,103 | 39,580 |
+| `val`, 1 | 67,521 | 63,115 | 4,406 |
 | total | 675,204 | 631,218 | 43,986 |
 
 MatterGen releases no test split. Two structures of `train` have identifiers `mvc-`, of the
@@ -17,8 +17,20 @@ than their primitive one, of 27 atoms (four) and 60 atoms (one): the dataset has
 atoms per structure, but for them.
 
 ```{.python notest}
-dataset = load_dataset("alex-mp-20", "train")
+from torchms.data import auto_loader, load_dataset
+from torchms.data.loader import Output, StandardSplit
+
+# the published split, selected from the name: every structure is in one file
+split = StandardSplit(Output("train"), Output("val"))
+outputs = load_dataset("alex-mp-20", select=split)
+train = auto_loader(outputs["train"], batch_size=128, shuffle=True)
+val = auto_loader(outputs["val"], batch_size=512)
 ```
+
+The dataset is one file: each structure has the property `split`, the part its source put it
+in, 0 for `train` and 1 for `val`. `StandardSplit` gives the parts back, see
+[Published files](../guide/datasets.md#published-files). The files of the parts,
+`train.hdf5`, `val.hdf5`, stay in the repository.
 
 The weights `mattergen-base` of [MatterGen](../models/mattergen.md) were trained on it, and
 its fine-tuned weights on its properties below.
@@ -60,7 +72,7 @@ large cells among them. The structures are the ones of the CIF, which MatterGen 
 | none | 607,683 / 67,521 |
 | `Filter(max_energy_above_hull=0.0)`, on the hull | 48,917 / 5,415 |
 
-See [Filtering a dataset](../guide/datasets.md#filtering-a-dataset) for every setting.
+See [Keeping structures](../guide/datasets.md#keeping-structures-keep-and-conditions) for every setting.
 
 ## Source and checks
 
