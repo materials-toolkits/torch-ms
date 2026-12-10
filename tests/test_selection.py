@@ -238,7 +238,7 @@ class TestPipeline:
         selections = run(dataset, root, storage)
 
         assert root.routes() == {
-            name: selection.steps for name, selection in selections.selections.items()
+            name: selection.routes for name, selection in selections.selections.items()
         }
 
     def test_the_configuration_is_detected(self, dataset):
@@ -247,12 +247,77 @@ class TestPipeline:
         assert selections["six"].tolist() == [18, 24]
 
 
-class TestErrors:
-    def test_names_given_twice(self, dataset, storage):
-        root = Branch(Output("a"), Below((Output("a"), Output("b")), 15))
+class TestJoined:
+    """Outputs of the same name are one selection, the structures of all of them."""
 
-        with pytest.raises(ValueError, match="several selections"):
-            run(dataset, root, storage)
+    def test_the_union_of_the_outputs(self, dataset, storage):
+        # below 15 and multiples of 3 above it: one selection "kept"
+        root = Below((Output("kept"), Keep(Output("kept"), Multiple(3))), 15)
+        selections = run(dataset, root, storage)
+
+        expected = [n for n in range(N) if n < 15 or n % 3 == 0]
+        assert selections["kept"].tolist() == expected
+        assert len(selections.selections["kept"].routes) == 2
+
+    def test_a_structure_reaching_both_is_there_once(self, dataset, storage):
+        root = Branch(Output("a"), Keep(Output("a"), Multiple(2)))
+        selections = run(dataset, root, storage)
+
+        assert selections["a"].tolist() == list(range(N))
+
+    def test_the_other_names_are_not_joined(self, dataset, storage):
+        root = Below((Output("a"), Output("b")), 15)
+        selections = run(dataset, root, storage)
+
+        assert selections["a"].tolist() == list(range(15))
+        assert selections["b"].tolist() == list(range(15, N))
+
+    def test_kept_in_the_file(self, dataset, storage, tmp_path):
+        root = Below((Output("kept"), Keep(Output("kept"), Multiple(3))), 15)
+        file = tmp_path / "selections.json"
+        made = run(dataset, root, storage, cache=file)
+
+        again = run(dataset, root, storage, cache=file)
+        assert torch.equal(again["kept"], made["kept"])
+        assert again.routes() == root.routes()
+
+    def test_the_digest_of_a_pipeline_without_joined_names_stays(self):
+        """The files of selections made before the outputs were joined stay valid."""
+        split = Split(
+            Output("train"), Output("val"), Output("test"), ratios=(0.8, 0.1, 0.1)
+        )
+        pipeline_of_the_guide = Keep(
+            Unique(split), Filter(maximum={"total_energy": 0.0})
+        )
+
+        assert pipeline_of_the_guide.digest() == "b86684a4d2fc"
+
+    def test_a_file_of_version_2_is_read(self, tmp_path):
+        file = tmp_path / "selections.json"
+        file.write_text(
+            json.dumps(
+                {
+                    "format": "torchms-selections",
+                    "version": 2,
+                    "num_structures": N,
+                    "pipeline": None,
+                    "code": {},
+                    "selections": {"a": {"steps": ["x[0]"], "indices": [1, 4]}},
+                }
+            )
+        )
+
+        loaded = Selections.load(file, N)
+        assert loaded["a"].tolist() == [1, 4]
+        assert loaded.selections["a"].routes == (("x[0]",),)
+
+
+class TestErrors:
+    def test_a_joined_selection_has_no_steps(self):
+        joined = Selection(torch.tensor([0]), (("x",), ("y",)))
+
+        with pytest.raises(ValueError, match="2 routes"):
+            joined.steps  # pylint: disable=pointless-statement
 
     def test_one_row_per_child(self, dataset, storage):
         with pytest.raises(ValueError, match=r"shape \(1, 7\)"):
@@ -738,12 +803,12 @@ class TestSelections:
         content = json.loads(file.read_text())
         assert content["num_structures"] == N
         assert sorted(content["selections"]) == ["even", "low", "six"]
-        assert content["version"] == 2
+        assert content["version"] == 3
 
         loaded = Selections.load(file, N)
         for name in made.names():
             assert torch.equal(loaded[name], made[name])
-            assert loaded.selections[name].steps == made.selections[name].steps
+            assert loaded.selections[name].routes == made.selections[name].routes
 
     def test_a_file_of_another_dataset(self, tmp_path):
         file = tmp_path / "selections.json"
@@ -990,7 +1055,7 @@ class TestSplit:
     def test_the_key_of_the_parts(self):
         """The key saved with the selections: a file of selections stays valid."""
         assert train_val_test().routes()["val"] == (
-            "Split(fractions=(0.8, 0.1, 0.1), seed=0)[1]",
+            ("Split(fractions=(0.8, 0.1, 0.1), seed=0)[1]",),
         )
 
     def test_saved_and_loaded(self, tmp_path):
@@ -1126,10 +1191,10 @@ class TestByProperty:
     def test_the_keys_of_the_parts(self):
         """The keys saved with the selections: a file of selections stays valid."""
         assert standard_split().routes()["val"] == (
-            "StandardSplit(name='split', values=None)[1]",
+            ("StandardSplit(name='split', values=None)[1]",),
         )
         node = ByProperty("x", Case(Output("a"), 1), Case(Output("b"), 2))
-        assert node.routes()["b"] == ("ByProperty(name='x', values=(1.0, 2.0))[1]",)
+        assert node.routes()["b"] == (("ByProperty(name='x', values=(1.0, 2.0))[1]",),)
 
     def test_saved_and_loaded(self, tmp_path):
         file = tmp_path / "pipeline.yaml"

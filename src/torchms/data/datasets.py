@@ -45,6 +45,7 @@ val = auto_loader(outputs["val"], batch_size=512)
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, overload
 
@@ -273,13 +274,16 @@ def dataset_url(name: str, revision: str = "main") -> str:
 # a published dataset by its name, or the path of an HDF5 file
 DatasetPath = str | os.PathLike
 
-# what auto_loader is given: one of them, or a dataset
-DatasetLike = DatasetPath | HDF5Dataset | InMemoryDataset
+# several of them, one dataset of their structures one after the other
+DatasetPaths = Sequence[DatasetPath]
+
+# what auto_loader is given: one of them, several, or a dataset
+DatasetLike = DatasetPath | DatasetPaths | HDF5Dataset | InMemoryDataset
 
 
 @overload
 def load_dataset(
-    source: DatasetPath,
+    source: DatasetPath | DatasetPaths,
     *,
     select: None = None,
     cache: str | os.PathLike | bool = True,
@@ -289,7 +293,7 @@ def load_dataset(
 
 @overload
 def load_dataset(
-    source: DatasetPath,
+    source: DatasetPath | DatasetPaths,
     *,
     select: Node | str | os.PathLike,
     cache: str | os.PathLike | bool = True,
@@ -298,7 +302,7 @@ def load_dataset(
 
 
 def load_dataset(
-    source: DatasetPath,
+    source: DatasetPath | DatasetPaths,
     *,
     select: Node | str | os.PathLike | None = None,
     cache: str | os.PathLike | bool = True,
@@ -320,9 +324,15 @@ def load_dataset(
     Requires huggingface_hub for a published dataset (pip install
     torchms[hub]).
 
+    Several datasets, load_dataset(["lematerial", "mp-20"]), are one dataset of
+    their structures one after the other, read from their files (see
+    HDF5Dataset.concat): one pipeline selects from all of them, BySource
+    tells them apart, and Structures.source is the position of the dataset
+    of each structure, named by dataset.sources.
+
     Args:
         source: Name of a published dataset ("mp-20", see
-            available_datasets) or path of an HDF5 file.
+            available_datasets) or path of an HDF5 file, or a list of them.
         select: A pipeline of selections (torchms.data.loader), or the path
             of its YAML file.
         cache: The JSON file of the selections, see HDF5Dataset.select.
@@ -335,7 +345,8 @@ def load_dataset(
 
     Raises:
         KeyError: If the source is neither a file nor a published dataset.
-        TypeError: If arguments of Hugging Face are given with a file.
+        TypeError: If arguments of Hugging Face are given with a file or with
+            several datasets.
 
     Examples:
         >>> import tempfile
@@ -347,6 +358,16 @@ def load_dataset(
         ...     HDF5Dataset.from_structures(file, [Structures.water()] * 10)
         ...     len(load_dataset(file)), len(load_dataset(file, select=split)["val"])
         (10, 2)
+
+        Two files, one dataset:
+
+        >>> with tempfile.TemporaryDirectory() as directory:
+        ...     a, b = (os.path.join(directory, f"{n}.hdf5") for n in "ab")
+        ...     HDF5Dataset.from_structures(a, [Structures.water()] * 10)
+        ...     HDF5Dataset.from_structures(b, [Structures.diamond()] * 5)
+        ...     both = load_dataset([a, b])
+        ...     len(both), [os.path.basename(name) for name in both.sources]
+        (15, ['a.hdf5', 'b.hdf5'])
     """
     dataset = resolve_source(source, **hub)
     assert isinstance(dataset, HDF5Dataset)
@@ -361,7 +382,8 @@ def resolve_source(source: DatasetLike, **hub: Any) -> HDF5Dataset | InMemoryDat
 
     Args:
         source: Name of a published dataset ("mp-20"), path of an HDF5 file,
-            or a dataset without transform.
+            a list of them, one dataset whose sources are named by them (see
+            HDF5Dataset.concat), or a dataset without transform.
         **hub: Forwarded to huggingface_hub.hf_hub_download for a published
             dataset (revision, token, cache_dir, ...).
 
@@ -374,8 +396,32 @@ def resolve_source(source: DatasetLike, **hub: Any) -> HDF5Dataset | InMemoryDat
         ValueError: If the dataset has a transform.
         TypeError: If the source is a dataset which reads files at each read
             (CifDataset, VaspDataset), or if arguments of Hugging Face are
-            given with a file or a dataset, which they would not change.
+            given with a file, a dataset or several datasets.
     """
+    if isinstance(source, (list, tuple)):
+        if len(hub) > 0:
+            raise TypeError(
+                f"unexpected arguments {sorted(hub)} with several datasets: open "
+                'each one, HDF5Dataset.from_hub(..., revision="...") or '
+                "load_dataset(name, revision=...), then join them with "
+                "HDF5Dataset.concat([...], names=[...])"
+            )
+        if len(source) == 0:
+            raise ValueError("there must be at least one dataset in the list")
+
+        parts = []
+        for given in source:
+            if not isinstance(given, (str, os.PathLike)):
+                raise TypeError(
+                    "a list of datasets holds names or paths of files, not "
+                    f"{type(given).__name__}: join datasets with HDF5Dataset.concat"
+                )
+            part = resolve_source(given)
+            assert isinstance(part, HDF5Dataset)
+            parts.append(part)
+
+        return HDF5Dataset.concat(parts, [os.fspath(given) for given in source])
+
     if isinstance(source, TorchDataset) and not isinstance(
         source, (HDF5Dataset, InMemoryDataset)
     ):

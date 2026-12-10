@@ -72,13 +72,14 @@ def resolve_sources(
 
     Returns:
         The datasets together. Structures.source of a structure is the
-        position of its dataset.
+        position of its source in the sources of the result: one per dataset,
+        or several for a dataset of several sources, which counts as one
+        dataset in the counts.
 
     Raises:
         ValueError: If there is no dataset, if the datasets do not fit
-            together in memory, if there is not one count per dataset, if a
-            dataset in memory is already made of several, or if the counts do
-            not sum to batch_size.
+            together in memory, if there is not one count per dataset, or if
+            the counts do not sum to batch_size.
     """
     if len(sources) == 0:
         raise ValueError("there must be at least one dataset")
@@ -105,17 +106,14 @@ def resolve_sources(
 
     device = hardware.device if storage == "gpu" else torch.device("cpu")
     in_memory = []
-    for position, dataset in enumerate(sources):
+    for dataset in sources:
         if isinstance(dataset, HDF5Dataset):
             moved = InMemoryDataset.from_hdf5(dataset, device)
         else:
             moved = dataset.to(device)
 
-        if len(moved.sources) != 1:
-            raise ValueError(
-                f"the dataset {position} is already made of {len(moved.sources)} "
-                "datasets: give them one by one"
-            )
+        # a dataset of several sources, the outputs of a pipeline on several
+        # datasets, keeps them: one share, a source per dataset
         in_memory.append(moved)
 
     if counts is not None:
@@ -180,6 +178,16 @@ class AutoLoader:
         dataset: The dataset the batches come from: an InMemoryDataset when it
             is in memory, an HDF5Dataset when it is read from its file.
     """
+
+    @property
+    def sources(self) -> tuple[str, ...]:
+        """Names of the datasets the structures come from, by Structures.source.
+
+        One per dataset given to auto_loader, in their order, and one per
+        source of a dataset of several, load_dataset(["a", "b"]) or one of
+        its outputs: the datasets mixed in a share are told apart.
+        """
+        return self.dataset.sources
 
     def __init__(
         self,
@@ -303,9 +311,11 @@ def auto_loader(  # pylint: disable=too-many-arguments
 
     Args:
         *datasets: The datasets of the loader: a dataset, the name of a
-            published one ("mp-20") or the path of an HDF5 file. Several are
-            one after the other, each structure given once per epoch, or mixed
-            in fixed shares in every batch with shares.
+            published one ("mp-20"), the path of an HDF5 file, or a list of
+            names and paths, one dataset of their structures. Several are one
+            after the other, each structure given once per epoch, or mixed in
+            fixed shares in every batch with shares. An output of a pipeline
+            on several datasets is one dataset, of one share.
         batch_size: Number of structures of the batches given.
         shares: The share of every batch of each dataset, in their order:
             fractions summing to 1, or numbers of structures summing to
@@ -334,7 +344,9 @@ def auto_loader(  # pylint: disable=too-many-arguments
 
     Returns:
         The loader, iterated once per epoch. print(loader) says what was
-        chosen and why.
+        chosen and why. Structures.source of a structure is the position of
+        its dataset in loader.sources: a dataset given, or one of the
+        datasets of a dataset of several.
 
     Raises:
         KeyError: If a name is neither a file nor a published dataset.

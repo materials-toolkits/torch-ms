@@ -70,15 +70,55 @@ class DatasetConfig:
     """A dataset of a DataConfig, and the pipeline which selects it.
 
     Attributes:
-        source: Name of a published dataset ("mp-20") or path of an HDF5 file.
+        source: Name of a published dataset ("mp-20") or path of an HDF5 file,
+            or several, one dataset of their structures selected by one
+            pipeline (see load_dataset): a list in the file.
         select: The pipeline of selections, written in place in the file. None
             for every structure, the output "all".
-        revision: Revision of a published dataset on Hugging Face.
+        revision: Revision of a published dataset on Hugging Face, of one
+            dataset only.
+
+    Examples:
+        >>> DatasetConfig(["lematerial", "mp-20"]).to_mapping()
+        {'source': ['lematerial', 'mp-20']}
     """
 
-    source: str
+    source: str | tuple[str, ...]
     select: Node | None = None
     revision: str | None = None
+
+    def __post_init__(self):
+        if isinstance(self.source, (list, tuple)):
+            object.__setattr__(self, "source", tuple(self.source))
+            if len(self.source) == 0:
+                raise ValueError("a dataset has at least one source")
+            if self.revision is not None:
+                raise ValueError(
+                    "a revision is the one of one published dataset, not of "
+                    f"several: {list(self.source)}"
+                )
+
+    @staticmethod
+    def source_of(value: Any, where: str) -> str | tuple[str, ...]:
+        """The source as the file has it: a name or a path, or a list of them.
+
+        Raises:
+            InvalidConfig: If it is not a string nor a list of strings, or if
+                the list is empty.
+        """
+        if isinstance(value, str):
+            return value
+
+        if (
+            isinstance(value, list)
+            and len(value) > 0
+            and all(isinstance(item, str) for item in value)
+        ):
+            return tuple(value)
+
+        raise InvalidConfig(
+            f'"{where}" must be the name or the path of a dataset, or a list of them'
+        )
 
     def outputs(self) -> list[str]:
         """Names of the outputs of the dataset, without selecting it."""
@@ -89,7 +129,10 @@ class DatasetConfig:
 
     def to_mapping(self) -> dict[str, Any]:
         """The dataset as the file has it, without the fields left to default."""
-        mapping: dict[str, Any] = {"source": self.source}
+        source = self.source
+        mapping: dict[str, Any] = {
+            "source": source if isinstance(source, str) else list(source)
+        }
         if self.select is not None:
             mapping["select"] = self.select.to_mapping()
         if self.revision is not None:
@@ -436,7 +479,7 @@ class DataConfig:
                 DatasetConfig,
                 given,
                 f"{prefix}datasets.{name}",
-                {"select": Node.from_mapping},
+                {"select": Node.from_mapping, "source": DatasetConfig.source_of},
             )
             for name, given in datasets.items()
         }
@@ -521,7 +564,10 @@ class DataConfig:
             else:
                 read[name] = _build(hints[name], given, path)
 
-        return kind(**read)
+        try:
+            return kind(**read)
+        except ValueError as error:
+            raise InvalidConfig(f'"{where}": {error}') from error
 
     def make_loaders(
         self,
@@ -550,14 +596,14 @@ class DataConfig:
         def output(take: Take) -> Dataset:
             if take.dataset not in selected:
                 dataset = self.datasets[take.dataset]
+                source = dataset.source
+                given = source if isinstance(source, str) else list(source)
                 hub = {} if dataset.revision is None else {"revision": dataset.revision}
                 if dataset.select is None:
-                    selected[take.dataset] = {
-                        EVERY: load_dataset(dataset.source, **hub)
-                    }
+                    selected[take.dataset] = {EVERY: load_dataset(given, **hub)}
                 else:
                     selected[take.dataset] = load_dataset(
-                        dataset.source, select=dataset.select, **hub
+                        given, select=dataset.select, **hub
                     )
 
             return selected[take.dataset][take.output]

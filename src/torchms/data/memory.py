@@ -7,6 +7,7 @@ import os
 from collections.abc import Callable, Iterator, Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
+import numpy as np
 import torch
 import torch.nn.functional as F
 from torch.utils.data import Dataset
@@ -95,14 +96,41 @@ class InMemoryDataset(Dataset):
             transform: Optional transform applied to each batch of structures.
 
         Returns:
-            The dataset, whose source is named after the path of the file.
+            The dataset, whose sources are the ones of the dataset of the file:
+            named after the path of the file by default. A dataset of several
+            files keeps the source of each structure.
         """
         if isinstance(hdf5_file, HDF5Dataset):
             dataset = hdf5_file.with_transform(None)
         else:
             dataset = HDF5Dataset(hdf5_file)
 
-        sources = [dataset.hdf5_file]
+        sources = list(dataset.sources)
+
+        if len(dataset.files) > 1:
+            rows = (
+                np.arange(len(dataset)) if dataset.indices is None else dataset.indices
+            )
+            if len(rows) == 0 or not bool((rows[1:] > rows[:-1]).all()):
+                # no structure, or the files are not read one after the other
+                return cls(dataset[:].to(device), transform, sources)
+
+            # each file read whole, or its rows, then the files together
+            parts = {
+                int(file): cls.from_hdf5(part.subset(local), device)
+                for file, (part, local) in zip(
+                    np.unique(np.searchsorted(dataset.file_ptr, rows, "right") - 1),
+                    dataset.split_by_file(rows),
+                )
+            }
+            moved = [
+                dataclasses.replace(
+                    part.structures,
+                    source=torch.full_like(part.structures.source, file),
+                )
+                for file, part in parts.items()
+            ]
+            return cls(Structures.collate(moved), transform, sources)
 
         if dataset.indices is not None:
             # some of the structures of the file only

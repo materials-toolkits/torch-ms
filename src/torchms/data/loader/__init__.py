@@ -48,16 +48,36 @@ The nodes are:
   without reading it: training, validation and test sets for instance;
 * ByProperty: each structure to the child of the value of one of its
   properties;
+* BySource: each structure to the child of the dataset it comes from, in a
+  pipeline on several datasets (see "Several datasets" below);
 * StandardSplit, Unique, CoreMofVariant: the published files of a dataset
   (see "Published files" below);
 * Output: no child, names the selection given to it, which dataset.select
-  gives as a dataset.
+  gives as a dataset. Outputs of the same name are one selection: the
+  structures which reach any of them, each one once.
 
 Conditions and nodes: what Keep keeps is a condition, a frozen dataclass
 called on the structures of a batch which gives the mask of the structures
 kept: Filter of torchms.data, or one of your own (see torchms.data.filters).
 A node of another kind, which gives parts to several children, is a subclass
 of Node with its own assign.
+
+Several datasets: load_dataset(["lematerial", "mp-20"], select=pipeline) is
+one pipeline on both, one dataset of their structures read from their files
+(HDF5Dataset.concat). BySource cuts it by dataset, and an output of both, two
+Outputs of the same name below the cases, is one dataset: one share of the
+batches of auto_loader, where Structures.source still says the dataset of
+each structure, named by loader.sources.
+
+```python
+pipeline = BySource(
+    Case(Keep(Output("train"), Filter(max_atoms=16)), "lematerial"),
+    Case(StandardSplit(Output("train"), Output("val"), Output("test")), "mp-20"),
+)
+crystals = load_dataset(["lematerial", "mp-20"], select=pipeline)
+# both datasets together half of every batch, qm9 the other half
+train = auto_loader(crystals["train"], "qm9", batch_size=128, shares=(0.5, 0.5))
+```
 
 Published files: every published dataset is one file. What was published as
 several files is a property of its structures, which a node gives back:
@@ -139,8 +159,10 @@ The modules of the package:
 
 * node: Node, the base of the nodes, with Output, Branch and Keep;
 * split: Split;
-* property: ByProperty, and StandardSplit, Unique and CoreMofVariant;
-* selections: Selection and Selections, the selections and their file;
+* property: ByProperty and BySource, and StandardSplit, Unique and
+  CoreMofVariant;
+* selections: Selection and Selections, the selections and their file, the
+  routes of a selection by the outputs of its name;
 * outputs: Outputs, the outputs of a pipeline as datasets;
 * auto: auto_loader and AutoLoader;
 * data_config: DataConfig, the datasets and the loaders of a training in one
@@ -165,6 +187,7 @@ from torchms.data.loader.on_device import OnDevice
 from torchms.data.loader.outputs import Outputs
 from torchms.data.loader.property import (
     ByProperty,
+    BySource,
     Case,
     CoreMofVariant,
     StandardSplit,
@@ -177,6 +200,7 @@ __all__ = [
     "AutoLoader",
     "Branch",
     "ByProperty",
+    "BySource",
     "Case",
     "CoreMofVariant",
     "DataConfig",

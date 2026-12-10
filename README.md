@@ -93,6 +93,11 @@ train = auto_loader(
 val = auto_loader(crystals["val"], molecules["val"], batch_size=512)
 ```
 
+A pipeline also runs on several datasets at once, `load_dataset(["lematerial", "mp-20"],
+select=pipeline)`: `BySource` cuts them by dataset, and outputs of the same name are joined,
+so that both datasets together take one share of every batch. See the guide, "Several
+datasets in one share".
+
 Datasets are complete and unfiltered: unphysical labels of the sources are kept, drop them
 with a `Keep(child, Filter(...))` of a pipeline or when preprocessing. Missing labels are NaN.
 `Unique(child)` drops the duplicates

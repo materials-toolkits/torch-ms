@@ -162,7 +162,8 @@ def auto_config(
     size = Hardware.megabytes(dataset_bytes)
 
     if storage is not None:
-        reasons.append(f"dataset {storage}: given")
+        where = {"gpu": "on the GPU", "ram": "in RAM", "file": "in its file"}
+        reasons.append(f"dataset {where[storage]}: already there")
     elif (
         gpu
         and hardware.gpu_free is not None
@@ -293,10 +294,7 @@ def probe_batch_size(
 def dataset_size(dataset: HDF5Dataset | InMemoryDataset) -> int:
     """Bytes of a dataset in memory, without reading it."""
     if isinstance(dataset, HDF5Dataset):
-        if dataset.indices is None:
-            n_atoms = dataset.dataset("x").shape[0]
-        else:
-            n_atoms = int(dataset.dataset("num_atoms")[...][dataset.indices].sum())
+        n_atoms = dataset.num_atoms_total()
         n_properties = len(dataset.property_names())
     else:
         n_atoms = len(dataset.structures.z)

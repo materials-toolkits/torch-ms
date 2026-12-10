@@ -210,11 +210,17 @@ class TestLoaders:
         with pytest.raises(TypeError):
             auto_loader(crystals, 8)  # pylint: disable=missing-kwoa
 
-    @pytest.mark.parametrize("given", ["number", "list"])
+    @pytest.mark.parametrize("given", ["number", "list of datasets"])
     def test_a_source_of_another_type(self, crystals, given):
-        source = {"number": 3, "list": [crystals]}[given]
+        source = {"number": 3, "list of datasets": [HDF5Dataset(crystals)]}[given]
         with pytest.raises(TypeError):
             auto_loader(source, batch_size=8, device="cpu")
+
+    def test_a_list_of_files_is_one_dataset(self, crystals):
+        loader = auto_loader([crystals, crystals], batch_size=8, device="cpu")
+
+        assert len(loader.dataset) == 2 * N
+        assert loader.sources == (crystals, crystals)
 
     def test_a_folder_of_cif_files(self, tmp_path):
         (tmp_path / "a.cif").write_text("data_a\n")

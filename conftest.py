@@ -80,6 +80,8 @@ PLACEHOLDER_HDF5 = (
     "structures.hdf5",
     "datasets/zinc20_3d/small.hdf5",
 )
+# a file of molecules only, next to the ones above: a second dataset
+PLACEHOLDER_MOLECULES = "my_molecules.hdf5"
 PLACEHOLDER_CIF = ("file.cif", "structures.cif")
 
 # folders of files the examples read: CIF files, and a calculation of VASP per folder
@@ -136,6 +138,9 @@ def docs_files(tmp_path_factory) -> Path:
     for name in PLACEHOLDER_HDF5:
         (directory / name).parent.mkdir(parents=True, exist_ok=True)
         HDF5Dataset.from_structures(directory / name, structures)
+    HDF5Dataset.from_structures(
+        directory / PLACEHOLDER_MOLECULES, [Structures.water()] * 4
+    )
 
     for name in PLACEHOLDER_CIF:
         shutil.copy(ROOT / "tests" / "cif" / "triclinic1.cif", directory / name)
@@ -163,3 +168,5 @@ def docs_directory(request, monkeypatch):
     work = request.getfixturevalue("tmp_path")
     shutil.copytree(directory, work, dirs_exist_ok=True)
     monkeypatch.chdir(work)
+    # the selections kept in the cache of torchms, of several files for instance
+    monkeypatch.setenv("TORCHMS_CACHE", str(work / "cache"))
